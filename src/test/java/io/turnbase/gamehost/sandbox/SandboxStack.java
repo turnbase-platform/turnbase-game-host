@@ -115,6 +115,11 @@ public final class SandboxStack implements AutoCloseable {
                 + " | grep -oE '^s[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' || true"));
   }
 
+  /** How many sandboxes the launcher has seen end for {@code reason}. */
+  public long endings(String reason) {
+    return launcher.getLogs().lines().filter(line -> line.endsWith("reason=" + reason)).count();
+  }
+
   private List<String> lines(String script) {
     try {
       return launcher.execInContainer("sh", "-c", script).getStdout().lines().toList();

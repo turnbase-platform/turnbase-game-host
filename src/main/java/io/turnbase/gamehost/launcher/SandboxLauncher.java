@@ -86,6 +86,7 @@ public final class SandboxLauncher {
   /** Copies bytes both ways until either side is gone, then destroys the sandbox. */
   private void join(SocketChannel client) {
     Sandbox sandbox = null;
+    boolean roomClosed = false;
     try (client) {
       sandbox = take();
       if (sandbox == null) {
@@ -101,25 +102,30 @@ public final class SandboxLauncher {
                 copy(taken.process().getInputStream(), Channels.newOutputStream(client));
                 closeQuietly(client);
               });
-      copy(Channels.newInputStream(client), taken.process().getOutputStream());
+      roomClosed = copy(Channels.newInputStream(client), taken.process().getOutputStream());
     } catch (IOException e) {
       log("sandbox not started: " + e);
     } finally {
       if (sandbox != null) {
+        String ending = roomClosed ? "room-closed" : sandbox.ending();
+        log("sandbox ended id=" + sandbox.id() + " reason=" + ending);
         sandbox.destroy();
       }
     }
   }
 
-  private static void copy(InputStream from, OutputStream to) {
+  /** True if {@code from} ended, false if either side failed. */
+  private static boolean copy(InputStream from, OutputStream to) {
     byte[] buffer = new byte[1 << 16];
     try {
       for (int read = from.read(buffer); read >= 0; read = from.read(buffer)) {
         to.write(buffer, 0, read);
         to.flush();
       }
+      return true;
     } catch (IOException e) {
       // One side is gone; the caller tears down the other.
+      return false;
     }
   }
 

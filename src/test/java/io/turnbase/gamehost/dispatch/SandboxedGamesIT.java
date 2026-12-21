@@ -128,9 +128,7 @@ class SandboxedGamesIT {
     "interfaces, ''",
     "connect, 127.0.0.1:6379",
     "connect, 169.254.169.254:80",
-    "connect, 1.1.1.1:443",
-    "start-process, /bin/sh",
-    "start-process, /jre/bin/java"
+    "connect, 1.1.1.1:443"
   })
   void theOutsideIsOutOfReach(String attack, String target) {
     ProcessResult result = attack(1, attack, target);
@@ -142,6 +140,21 @@ class SandboxedGamesIT {
       assertThat(result.getFailure().getKind())
           .isEqualTo(GameFailureKind.GAME_FAILURE_KIND_HANDLER_EXCEPTION);
     }
+  }
+
+  /** The launcher learns of it from gVisor, not from the game. */
+  @ParameterizedTest
+  @CsvSource({"/bin/sh", "/jre/bin/java"})
+  void startingAProcessKillsTheSandboxAndIsReported(String program) {
+    long before = stack.endings("forbidden-syscall");
+
+    ProcessResult result = attack(1, "start-process", program);
+
+    assertThat(result.getFailure().getKind())
+        .isEqualTo(GameFailureKind.GAME_FAILURE_KIND_CONTEXT_CRASH);
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(5))
+        .untilAsserted(() -> assertThat(stack.endings("forbidden-syscall")).isEqualTo(before + 1));
   }
 
   @Test

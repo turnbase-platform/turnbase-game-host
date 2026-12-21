@@ -28,6 +28,9 @@ final class Sandbox {
           "--overlay2=none",
           "--directfs=false");
 
+  private static final int SIGKILL = 9;
+  private static final int SIGSYS = 31;
+
   private final String id;
   private final Path bundle;
   private final Process process;
@@ -60,6 +63,26 @@ final class Sandbox {
 
   Process process() {
     return process;
+  }
+
+  /**
+   * Why a sandbox ended before its room did, in one word for logs and alerts. gVisor reports it
+   * through its exit status, so the game cannot influence it other than by what it does.
+   */
+  String ending() {
+    try {
+      if (!process.waitFor(500, TimeUnit.MILLISECONDS)) {
+        return "cut-off";
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return "unknown";
+    }
+    return switch (process.exitValue()) {
+      case 128 + SIGSYS -> "forbidden-syscall";
+      case 128 + SIGKILL -> "limit-exceeded";
+      default -> "exit-" + process.exitValue();
+    };
   }
 
   /** Kills everything in the sandbox and removes its traces. Runs once. */

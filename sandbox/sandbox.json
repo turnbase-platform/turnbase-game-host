@@ -54,13 +54,19 @@
       "syscalls": [
         {
           "names": [
-            "execve", "execveat", "fork", "vfork", "socket", "socketpair", "ptrace",
-            "process_vm_readv", "process_vm_writev", "unshare", "setns", "mount", "umount2",
-            "chroot", "pivot_root", "memfd_create", "io_uring_setup"
+            "execve", "execveat", "fork", "vfork", "ptrace", "process_vm_readv",
+            "process_vm_writev", "unshare", "setns", "mount", "umount2", "chroot", "pivot_root",
+            "memfd_create", "io_uring_setup"
           ],
-          "action": "SCMP_ACT_ERRNO",
-          "errnoRet": 1
-        }
+          "action": "SCMP_ACT_KILL_PROCESS"
+        },
+        {
+          "names": ["clone"],
+          "action": "SCMP_ACT_KILL_PROCESS",
+          "args": [{ "index": 0, "value": 65536, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ" }]
+        },
+        { "names": ["clone3"], "action": "SCMP_ACT_ERRNO", "errnoRet": 38 },
+        { "names": ["socket", "socketpair"], "action": "SCMP_ACT_ERRNO", "errnoRet": 1 }
       ]
     }
   }
