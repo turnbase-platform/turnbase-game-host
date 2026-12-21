@@ -7,6 +7,7 @@ import com.google.protobuf.ByteString;
 import io.grpc.Status;
 import io.turnbase.gamehost.espresso.ContextKey;
 import io.turnbase.gamehost.espresso.EspressoContextFactory;
+import io.turnbase.gamehost.espresso.EspressoGameRuntime;
 import io.turnbase.gamehost.espresso.GameContextManager;
 import io.turnbase.grpc.gamehost.v1.ActionInput;
 import io.turnbase.grpc.gamehost.v1.CreateSessionRequest;
@@ -112,7 +113,8 @@ class SessionDispatcherIT {
   }
 
   private SessionDispatcher newDispatcher(SessionRecordStore store, TerminatedSessions terminated) {
-    return new SessionDispatcher(contextManager, artifactResolver, store, terminated);
+    return new SessionDispatcher(
+        new EspressoGameRuntime(contextManager), artifactResolver, store, terminated);
   }
 
   private static TerminateSessionRequest terminateRequest(String sessionId) {

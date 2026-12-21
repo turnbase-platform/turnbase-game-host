@@ -1,7 +1,7 @@
 package io.turnbase.gamehost.dispatch;
 
 import io.turnbase.gamehost.artifact.ArtifactCache;
-import io.turnbase.gamehost.espresso.GameContextManager;
+import io.turnbase.gamehost.runtime.GameRuntime;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -21,9 +21,7 @@ class SessionDispatcherConfig {
 
   @Bean
   SessionDispatcher sessionDispatcher(
-      GameContextManager contextManager,
-      GameArtifactResolver artifactResolver,
-      SessionRecordStore recordStore) {
-    return new SessionDispatcher(contextManager, artifactResolver, recordStore);
+      GameRuntime runtime, GameArtifactResolver artifactResolver, SessionRecordStore recordStore) {
+    return new SessionDispatcher(runtime, artifactResolver, recordStore);
   }
 }

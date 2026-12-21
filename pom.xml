@@ -354,6 +354,7 @@
                   <artifact>io.github.turnbase-platform:turnbase-game-host</artifact>
                   <includes>
                     <include>io/turnbase/gamehost/bridge/**</include>
+                    <include>io/turnbase/gamehost/wire/**</include>
                   </includes>
                 </filter>
               </filters>

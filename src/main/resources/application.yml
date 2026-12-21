@@ -77,6 +77,11 @@ turnbase:
     max-concurrent-boots: ${TURNBASE_GAMEHOST_MAX_CONCURRENT_BOOTS:2}
     # A JVM can create only twelve Espresso contexts in its lifetime (game-host-internals.md §18 OQ-6).
     max-context-creations: ${TURNBASE_GAMEHOST_MAX_CONTEXT_CREATIONS:12}
+    # espresso | sandbox: with sandbox, a missing launcher means no game starts.
+    runtime: ${TURNBASE_GAMEHOST_RUNTIME:espresso}
+    sandbox:
+      socket: ${TURNBASE_GAMEHOST_SANDBOX_SOCKET:/run/turnbase-sandbox/launcher.sock}
+      start-timeout: ${TURNBASE_GAMEHOST_SANDBOX_START_TIMEOUT:10s}
     # advertised-address (env TURNBASE_GAMEHOST_ADVERTISED_ADDRESS) is absent by default: a
     # `${VAR:}` placeholder would bind "" rather than null. Relaxed binding reads the variable anyway.
 

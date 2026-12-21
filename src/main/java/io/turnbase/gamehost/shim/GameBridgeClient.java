@@ -1,5 +1,6 @@
 package io.turnbase.gamehost.shim;
 
+import io.turnbase.gamehost.runtime.GameBridge;
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Value;
 
@@ -18,7 +19,7 @@ import org.graalvm.polyglot.Value;
  * that need to translate it to a transport status (IMP-M3-04) catch that type explicitly; this
  * class does not swallow it.
  */
-public final class GameBridgeClient {
+public final class GameBridgeClient implements GameBridge {
 
   private static final String ENTRYPOINT_FQCN = "io.turnbase.gamehost.bridge.GameEntrypoint";
 
@@ -28,6 +29,7 @@ public final class GameBridgeClient {
     this.entrypoint = guestContext.getBindings("java").getMember(ENTRYPOINT_FQCN).newInstance();
   }
 
+  @Override
   public String createSession(
       String sessionId, String entryPointFqcn, String teamsJson, String parametersJson) {
     return entrypoint
@@ -35,6 +37,7 @@ public final class GameBridgeClient {
         .asString();
   }
 
+  @Override
   public String processAction(
       String sessionId, String stateJson, String playerJson, String payloadJson) {
     return entrypoint
@@ -42,12 +45,14 @@ public final class GameBridgeClient {
         .asString();
   }
 
+  @Override
   public String processPlayerJoined(String sessionId, String stateJson, String playerJson) {
     return entrypoint
         .invokeMember("processPlayerJoined", sessionId, stateJson, playerJson)
         .asString();
   }
 
+  @Override
   public String processPlayerLeft(
       String sessionId, String stateJson, String playerJson, String reason) {
     return entrypoint
@@ -55,6 +60,7 @@ public final class GameBridgeClient {
         .asString();
   }
 
+  @Override
   public String resync(String sessionId, String stateJson, String viewerJson, String role) {
     return entrypoint.invokeMember("resync", sessionId, stateJson, viewerJson, role).asString();
   }
@@ -69,6 +75,7 @@ public final class GameBridgeClient {
   }
 
   /** Crash recovery (game-host-internals.md §3.3/§9.3) — does not invoke {@code onInit}. */
+  @Override
   public void restoreSession(String sessionId, String entryPointFqcn) {
     entrypoint.invokeMember("restoreSession", sessionId, entryPointFqcn);
   }

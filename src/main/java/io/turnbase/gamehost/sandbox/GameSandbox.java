@@ -1,0 +1,176 @@
+package io.turnbase.gamehost.sandbox;
+
+import io.turnbase.gamehost.runtime.CodeLoadFailedException;
+import io.turnbase.gamehost.runtime.GameBridge;
+import io.turnbase.gamehost.runtime.GameCallFailedException;
+import io.turnbase.gamehost.wire.SandboxWire;
+import io.turnbase.gamehost.wire.SandboxWire.MalformedReplyException;
+import io.turnbase.gamehost.wire.SandboxWire.Op;
+import io.turnbase.gamehost.wire.SandboxWire.Reply;
+import io.turnbase.grpc.gamehost.v1.GameFailureKind;
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.channels.ByteChannel;
+import java.nio.channels.Channels;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Objects;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+
+/**
+ * The trusted end of one sandbox's pipe. Any call that does not produce one well-formed reply in
+ * time closes the pipe, which destroys the sandbox: a guest that misbehaved once is never asked
+ * again.
+ */
+final class GameSandbox implements GameBridge, AutoCloseable {
+
+  /** Why a sandbox was closed; the first reason wins. The name is the metric's tag value. */
+  enum Closed {
+    ROOM_ENDED,
+    IDLE,
+    HOST_STOPPED,
+    TIMEOUT,
+    CRASHED,
+    MALFORMED_REPLY
+  }
+
+  private final ByteChannel channel;
+  private final DataInputStream in;
+  private final DataOutputStream out;
+  private final ScheduledExecutorService timer;
+  private final Duration callTimeout;
+  private final Consumer<Closed> onClose;
+  private final AtomicReference<Closed> closed = new AtomicReference<>();
+  private int nextId = 1;
+
+  GameSandbox(
+      ByteChannel channel,
+      ScheduledExecutorService timer,
+      Duration callTimeout,
+      Consumer<Closed> onClose) {
+    this.channel = channel;
+    this.in = new DataInputStream(new BufferedInputStream(Channels.newInputStream(channel)));
+    this.out = new DataOutputStream(new BufferedOutputStream(Channels.newOutputStream(channel)));
+    this.timer = timer;
+    this.callTimeout = callTimeout;
+    this.onClose = onClose;
+  }
+
+  /** Hands the sandbox its game. No game code runs yet, so a failure here is not the game's. */
+  void load(byte[] jar, Duration timeout) {
+    Reply reply = exchange(timeout, Op.LOAD, jar);
+    if (reply.status() != SandboxWire.Status.OK) {
+      throw new CodeLoadFailedException(reply.text());
+    }
+  }
+
+  @Override
+  public String createSession(
+      String sessionId, String entryPointFqcn, String teamsJson, String parametersJson) {
+    return call(Op.CREATE_SESSION, sessionId, entryPointFqcn, teamsJson, parametersJson);
+  }
+
+  @Override
+  public void restoreSession(String sessionId, String entryPointFqcn) {
+    call(Op.RESTORE_SESSION, sessionId, entryPointFqcn);
+  }
+
+  @Override
+  public String processAction(
+      String sessionId, String stateJson, String playerJson, String payloadJson) {
+    return call(Op.ACTION, sessionId, stateJson, playerJson, payloadJson);
+  }
+
+  @Override
+  public String processPlayerJoined(String sessionId, String stateJson, String playerJson) {
+    return call(Op.PLAYER_JOINED, sessionId, stateJson, playerJson);
+  }
+
+  @Override
+  public String processPlayerLeft(
+      String sessionId, String stateJson, String playerJson, String reason) {
+    return call(Op.PLAYER_LEFT, sessionId, stateJson, playerJson, reason);
+  }
+
+  @Override
+  public String resync(String sessionId, String stateJson, String viewerJson, String role) {
+    return call(Op.RESYNC, sessionId, stateJson, viewerJson, role);
+  }
+
+  private String call(Op op, String... arguments) {
+    byte[][] bytes = new byte[arguments.length][];
+    for (int i = 0; i < arguments.length; i++) {
+      bytes[i] = arguments[i].getBytes(StandardCharsets.UTF_8);
+    }
+    Reply reply = exchange(callTimeout, op, bytes);
+    return switch (reply.status()) {
+      case OK -> reply.text();
+      case CODE_LOAD_ERROR -> throw new CodeLoadFailedException(reply.text());
+      case UNEXPECTED_ERROR ->
+          throw new GameCallFailedException(
+              GameFailureKind.GAME_FAILURE_KIND_HANDLER_EXCEPTION, reply.text());
+    };
+  }
+
+  private synchronized Reply exchange(Duration timeout, Op op, byte[]... arguments) {
+    int id = nextId++;
+    ScheduledFuture<?> deadline =
+        timer.schedule(() -> close(Closed.TIMEOUT), timeout.toNanos(), TimeUnit.NANOSECONDS);
+    try {
+      SandboxWire.writeRequest(out, id, op, arguments);
+      return SandboxWire.readReply(in, id, SandboxWire.MAX_REPLY_BYTES);
+    } catch (MalformedReplyException e) {
+      close(Closed.MALFORMED_REPLY);
+      throw failure(e);
+    } catch (IOException e) {
+      close(Closed.CRASHED);
+      throw failure(e);
+    } finally {
+      deadline.cancel(false);
+    }
+  }
+
+  private GameCallFailedException failure(IOException cause) {
+    return switch (Objects.requireNonNull(closed.get())) {
+      case TIMEOUT ->
+          new GameCallFailedException(
+              GameFailureKind.GAME_FAILURE_KIND_TIMEOUT, "the game did not answer in time");
+      case MALFORMED_REPLY ->
+          new GameCallFailedException(
+              GameFailureKind.GAME_FAILURE_KIND_MALFORMED_OUTPUT,
+              String.valueOf(cause.getMessage()));
+      case ROOM_ENDED, IDLE, HOST_STOPPED, CRASHED ->
+          new GameCallFailedException(
+              GameFailureKind.GAME_FAILURE_KIND_CONTEXT_CRASH, "the game's sandbox is gone");
+    };
+  }
+
+  boolean isOpen() {
+    return closed.get() == null;
+  }
+
+  @Override
+  public void close() {
+    close(Closed.ROOM_ENDED);
+  }
+
+  /** Never blocks on a call in progress; that call fails with the reason given here. */
+  void close(Closed reason) {
+    if (!closed.compareAndSet(null, reason)) {
+      return;
+    }
+    try {
+      channel.close();
+    } catch (IOException e) {
+      // The pipe is gone either way, and with it the sandbox.
+    }
+    onClose.accept(reason);
+  }
+}

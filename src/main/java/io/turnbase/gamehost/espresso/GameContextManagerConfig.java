@@ -2,11 +2,16 @@ package io.turnbase.gamehost.espresso;
 
 import io.turnbase.gamehost.GameHostProperties;
 import org.graalvm.polyglot.Engine;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+@ConditionalOnProperty(
+    name = "turnbase.gamehost.runtime",
+    havingValue = "espresso",
+    matchIfMissing = true)
 @Configuration
 class GameContextManagerConfig {
 
@@ -40,8 +45,17 @@ class GameContextManagerConfig {
         budget);
   }
 
+  @Bean
+  EspressoGameRuntime espressoGameRuntime(GameContextManager contextManager) {
+    return new EspressoGameRuntime(contextManager);
+  }
+
   /** §6.3's eviction checks are periodic, not event-driven — both are cheap, idempotent scans. */
   @Component
+  @ConditionalOnProperty(
+      name = "turnbase.gamehost.runtime",
+      havingValue = "espresso",
+      matchIfMissing = true)
   static class EvictionSchedule {
 
     private final GameContextManager contextManager;

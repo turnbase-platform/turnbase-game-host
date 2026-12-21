@@ -4,13 +4,15 @@ import static net.logstash.logback.argument.StructuredArguments.kv;
 
 import com.google.protobuf.ByteString;
 import io.grpc.Status;
-import io.turnbase.gamehost.espresso.ContextBudgetExhaustedException;
 import io.turnbase.gamehost.espresso.ContextKey;
-import io.turnbase.gamehost.espresso.GameContextManager;
-import io.turnbase.gamehost.espresso.ManagedContext;
-import io.turnbase.gamehost.shim.GameBridgeClient;
+import io.turnbase.gamehost.runtime.CodeLoadFailedException;
+import io.turnbase.gamehost.runtime.GameBridge;
+import io.turnbase.gamehost.runtime.GameCallFailedException;
+import io.turnbase.gamehost.runtime.GameRuntime;
+import io.turnbase.gamehost.runtime.GameRuntimeUnavailableException;
 import io.turnbase.grpc.gamehost.v1.CreateSessionRequest;
 import io.turnbase.grpc.gamehost.v1.GameFailure;
+import io.turnbase.grpc.gamehost.v1.GameFailureKind;
 import io.turnbase.grpc.gamehost.v1.PlayerLeftReason;
 import io.turnbase.grpc.gamehost.v1.ProcessInputRequest;
 import io.turnbase.grpc.gamehost.v1.ProcessResult;
@@ -41,7 +43,7 @@ public final class SessionDispatcher {
 
   private static final Logger log = LoggerFactory.getLogger(SessionDispatcher.class);
 
-  private final GameContextManager contextManager;
+  private final GameRuntime runtime;
   private final GameArtifactResolver artifactResolver;
   private final SessionRecordStore recordStore;
 
@@ -78,18 +80,16 @@ public final class SessionDispatcher {
   }
 
   public SessionDispatcher(
-      GameContextManager contextManager,
-      GameArtifactResolver artifactResolver,
-      SessionRecordStore recordStore) {
-    this(contextManager, artifactResolver, recordStore, new TerminatedSessions());
+      GameRuntime runtime, GameArtifactResolver artifactResolver, SessionRecordStore recordStore) {
+    this(runtime, artifactResolver, recordStore, new TerminatedSessions());
   }
 
   SessionDispatcher(
-      GameContextManager contextManager,
+      GameRuntime runtime,
       GameArtifactResolver artifactResolver,
       SessionRecordStore recordStore,
       TerminatedSessions terminated) {
-    this.contextManager = contextManager;
+    this.runtime = runtime;
     this.artifactResolver = artifactResolver;
     this.recordStore = recordStore;
     this.terminated = terminated;
@@ -113,26 +113,27 @@ public final class SessionDispatcher {
           ContextKey key =
               new ContextKey(
                   request.getContext().getGameId(), request.getContext().getGameVersion());
-          ManagedContext context = resolve(key);
+          GameBridge bridge = resolve(sessionId, key);
           String teamsJson = TeamsJson.encode(request.getTeamsList());
           String parametersJson = request.getParameters().toStringUtf8();
 
-          String envelopeJson;
+          EnvelopeCodec.ParsedInvocation parsed;
           try {
-            envelopeJson =
-                context
-                    .bridgeClient()
-                    .createSession(
-                        sessionId, request.getEntryPointFqcn(), teamsJson, parametersJson);
-          } catch (PolyglotException e) {
+            parsed =
+                EnvelopeCodec.invocation(
+                    () ->
+                        bridge.createSession(
+                            sessionId, request.getEntryPointFqcn(), teamsJson, parametersJson));
+          } catch (PolyglotException | CodeLoadFailedException e) {
+            disposeGuestSession(sessionId, key);
             throw new GameHostStatusException(
                 Status.FAILED_PRECONDITION
                     .withDescription("code load failed: " + e.getMessage())
                     .withCause(e));
           }
 
-          EnvelopeCodec.ParsedInvocation parsed = EnvelopeCodec.decodeInvocation(envelopeJson);
           if (!parsed.ok()) {
+            disposeGuestSession(sessionId, key);
             GameFailure failure = Objects.requireNonNull(parsed.failure());
             return ProcessResult.newBuilder()
                 .setSessionId(sessionId)
@@ -188,9 +189,9 @@ public final class SessionDispatcher {
             return replay(sessionId, sequence, record, false);
           }
 
-          ManagedContext context = recover(sessionId, record);
-          String envelopeJson = invoke(context.bridgeClient(), request, record.stateJson());
-          EnvelopeCodec.ParsedInvocation parsed = EnvelopeCodec.decodeInvocation(envelopeJson);
+          EnvelopeCodec.ParsedInvocation parsed =
+              EnvelopeCodec.invocation(
+                  () -> invoke(recover(sessionId, record), request, record.stateJson()));
 
           SessionRecord updated;
           ProcessResult.Builder result =
@@ -243,14 +244,15 @@ public final class SessionDispatcher {
                           new GameHostStatusException(
                               Status.NOT_FOUND.withDescription("no session record: " + sessionId)));
 
-          ManagedContext context = recover(sessionId, record);
           String viewerJson = request.hasViewer() ? TeamsJson.encode(request.getViewer()) : "null";
           String role =
               request.getRole() == ViewerRole.VIEWER_ROLE_SPECTATOR ? "SPECTATOR" : "PLAYER";
 
-          String envelopeJson =
-              context.bridgeClient().resync(sessionId, record.stateJson(), viewerJson, role);
-          EnvelopeCodec.ParsedView parsed = EnvelopeCodec.decodeView(envelopeJson);
+          EnvelopeCodec.ParsedView parsed =
+              EnvelopeCodec.view(
+                  () ->
+                      recover(sessionId, record)
+                          .resync(sessionId, record.stateJson(), viewerJson, role));
 
           ResyncResponse.Builder response =
               ResyncResponse.newBuilder()
@@ -284,30 +286,44 @@ public final class SessionDispatcher {
     return TerminateSessionResponse.newBuilder().setSessionId(sessionId).build();
   }
 
-  private ManagedContext resolve(ContextKey key) {
+  private GameBridge resolve(String sessionId, ContextKey key) {
     Path artifactPath = artifactResolver.resolve(key.gameId(), key.version());
     try {
-      return contextManager.getOrCreate(key, artifactPath);
-    } catch (ContextBudgetExhaustedException e) {
-      throw new GameHostStatusException(Status.UNAVAILABLE.withDescription(e.getMessage()));
+      return runtime.bridge(sessionId, key, artifactPath);
+    } catch (GameRuntimeUnavailableException e) {
+      throw new GameHostStatusException(
+          Status.UNAVAILABLE.withDescription(e.getMessage()).withCause(e));
     }
   }
 
-  /** §9.3 crash recovery: binds a session record found in Redis but not in this host's memory. */
-  private ManagedContext recover(String sessionId, SessionRecord record) {
+  /**
+   * §9.3 crash recovery: rebuilds the game instance of a session that this host has not seen or
+   * whose guest is gone, and binds it.
+   */
+  private GameBridge recover(String sessionId, SessionRecord record) {
     ContextKey key = record.contextKey();
-    boolean needsRestore = !localSessions.containsKey(sessionId);
-    ManagedContext context = resolve(key);
+    boolean needsRestore = !localSessions.containsKey(sessionId) || !runtime.holds(sessionId);
+    GameBridge bridge = resolve(sessionId, key);
     if (needsRestore) {
-      context.bridgeClient().restoreSession(sessionId, record.entryPointFqcn());
+      try {
+        bridge.restoreSession(sessionId, record.entryPointFqcn());
+      } catch (CodeLoadFailedException e) {
+        disposeGuestSession(sessionId, key);
+        throw new GameCallFailedException(
+            GameFailureKind.GAME_FAILURE_KIND_CODE_LOAD_ERROR, String.valueOf(e.getMessage()));
+      } catch (RuntimeException e) {
+        // Without its game instance the guest must not be mistaken for one that holds the session.
+        disposeGuestSession(sessionId, key);
+        throw e;
+      }
       bindLocally(sessionId, key);
     }
-    return context;
+    return bridge;
   }
 
   private void bindLocally(String sessionId, ContextKey key) {
     if (localSessions.putIfAbsent(sessionId, key) == null) {
-      contextManager.sessionStarted(key);
+      runtime.sessionStarted(sessionId, key);
     }
     // A terminate that ran between the caller's checks and the line above found nothing to release
     // and will not run again; release here so the binding and the guest instance are not leaked.
@@ -326,7 +342,7 @@ public final class SessionDispatcher {
     if (key == null) {
       return;
     }
-    contextManager.sessionEnded(key);
+    runtime.sessionEnded(sessionId, key);
     pendingDispose.put(sessionId, key);
     disposePending(sessionId);
   }
@@ -355,9 +371,7 @@ public final class SessionDispatcher {
 
   private void disposeGuestSession(String sessionId, ContextKey key) {
     try {
-      contextManager
-          .find(key)
-          .ifPresent(context -> context.bridgeClient().disposeSession(sessionId));
+      runtime.dispose(sessionId, key);
     } catch (RuntimeException e) {
       // The context may have crashed or been closed, which took the guest instance with it.
       log.warn(
@@ -374,8 +388,7 @@ public final class SessionDispatcher {
     }
   }
 
-  private static String invoke(
-      GameBridgeClient client, ProcessInputRequest request, String stateJson) {
+  private static String invoke(GameBridge client, ProcessInputRequest request, String stateJson) {
     return switch (request.getInputCase()) {
       case ACTION ->
           client.processAction(

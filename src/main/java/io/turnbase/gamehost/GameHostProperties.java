@@ -45,7 +45,20 @@ public record GameHostProperties(
     @DefaultValue("2") int maxConcurrentBoots,
     @Nullable String advertisedAddress,
     @DefaultValue("30s") Duration drainPeriod,
-    @DefaultValue("12") int maxContextCreations) {
+    @DefaultValue("12") int maxContextCreations,
+    @DefaultValue("espresso") Runtime runtime,
+    @DefaultValue Sandbox sandbox) {
+
+  /** What executes game code. {@code SANDBOX} never falls back to {@code ESPRESSO}. */
+  public enum Runtime {
+    ESPRESSO,
+    SANDBOX
+  }
+
+  /** The launcher's Unix socket, and how long a sandbox may take until it has loaded its game. */
+  public record Sandbox(
+      @DefaultValue("/run/turnbase-sandbox/launcher.sock") String socket,
+      @DefaultValue("10s") Duration startTimeout) {}
 
   public record Grpc(int port, DataSize maxMessageSize) {}
 

@@ -5,7 +5,7 @@ import static net.logstash.logback.argument.StructuredArguments.kv;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.turnbase.gamehost.GameHostProperties;
-import io.turnbase.gamehost.espresso.GameContextManager;
+import io.turnbase.gamehost.runtime.GameRuntime;
 import io.turnbase.grpc.gamehost.v1.GameHostRegistryServiceGrpc;
 import java.net.InetAddress;
 import java.time.Duration;
@@ -37,12 +37,12 @@ class RegistrationLifecycle implements SmartLifecycle {
 
   private volatile boolean running = false;
   private @Nullable ManagedChannel channel;
-  private final GameContextManager contextManager;
+  private final GameRuntime runtime;
   private @Nullable Thread worker;
   private @Nullable HostLivenessLoop loop;
 
-  RegistrationLifecycle(GameHostProperties properties, GameContextManager contextManager) {
-    this.contextManager = contextManager;
+  RegistrationLifecycle(GameHostProperties properties, GameRuntime runtime) {
+    this.runtime = runtime;
     this.drainPeriod = properties.drainPeriod();
     this.orchestrationAddress = properties.orchestrationAddress();
     this.instanceId = UUID.randomUUID().toString();
@@ -69,8 +69,8 @@ class RegistrationLifecycle implements SmartLifecycle {
             GameHostRegistryServiceGrpc.newStub(channel),
             GameHostRegistryServiceGrpc.newBlockingStub(channel),
             instanceId,
-            contextManager::liveContextKeys,
-            contextManager::activeSessionCount,
+            runtime::liveContextKeys,
+            runtime::activeSessionCount,
             RegistrationLifecycle::heapUsedPercent);
     loop = liveness;
     worker = new Thread(liveness::run, "game-host-liveness");
@@ -115,16 +115,16 @@ class RegistrationLifecycle implements SmartLifecycle {
     long end = System.nanoTime() + drainPeriod.toNanos();
     log.info(
         "Draining {} {}",
-        kv("activeSessions", contextManager.activeSessionCount()),
+        kv("activeSessions", runtime.activeSessionCount()),
         kv("drainPeriod", drainPeriod.toString()));
     try {
       do {
         Thread.sleep(250);
-      } while (contextManager.activeSessionCount() > 0 && System.nanoTime() < end);
+      } while (runtime.activeSessionCount() > 0 && System.nanoTime() < end);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
-    log.info("Drain over {}", kv("activeSessions", contextManager.activeSessionCount()));
+    log.info("Drain over {}", kv("activeSessions", runtime.activeSessionCount()));
   }
 
   /** Whether the first {@code Register} was acknowledged, i.e. the orchestrator can route here. */

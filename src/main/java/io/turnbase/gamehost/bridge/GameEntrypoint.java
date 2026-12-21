@@ -44,6 +44,17 @@ public final class GameEntrypoint {
 
   private final GdkSerialization serialization = new GdkSerialization();
   private final ConcurrentMap<String, Session> sessions = new ConcurrentHashMap<>();
+  private final ClassLoader gameLoader;
+
+  /** The game is on the same class path as this bridge (Espresso contexts). */
+  public GameEntrypoint() {
+    this(GameEntrypoint.class.getClassLoader());
+  }
+
+  /** The game's classes come from {@code gameLoader} (sandboxes, where the jar arrives late). */
+  GameEntrypoint(ClassLoader gameLoader) {
+    this.gameLoader = gameLoader;
+  }
 
   /** One live session's game instance and the concrete state type it deserializes into. */
   private record Session(TurnBaseGame<GameState> game, Class<GameState> stateType) {}
@@ -237,7 +248,7 @@ public final class GameEntrypoint {
   private Session loadEntryClass(String entryPointFqcn) {
     Class<?> entryClass;
     try {
-      entryClass = Class.forName(entryPointFqcn);
+      entryClass = Class.forName(entryPointFqcn, true, gameLoader);
     } catch (ClassNotFoundException e) {
       throw new CodeLoadException("entry class not found: " + entryPointFqcn, e);
     }

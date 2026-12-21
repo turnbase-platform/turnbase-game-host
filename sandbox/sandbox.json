@@ -1,0 +1,50 @@
+{
+  "ociVersion": "1.0.0",
+  "hostname": "sandbox",
+  "process": {
+    "user": { "uid": 65534, "gid": 65534 },
+    "args": [
+      "/jre/bin/java",
+      "-XX:SharedArchiveFile=/app/sandbox.jsa",
+      "-Xshare:auto",
+      "-XX:TieredStopAtLevel=1",
+      "-XX:+UseSerialGC",
+      "-XX:-UsePerfData",
+      "-XX:+ExitOnOutOfMemoryError",
+      "-Xmx160m",
+      "-XX:MaxMetaspaceSize=96m",
+      "-XX:MaxDirectMemorySize=8m",
+      "-XX:ReservedCodeCacheSize=32m",
+      "-cp",
+      "/app/guest-bridge.jar",
+      "io.turnbase.gamehost.bridge.SandboxMain"
+    ],
+    "env": [],
+    "cwd": "/",
+    "capabilities": {},
+    "noNewPrivileges": true,
+    "rlimits": [
+      { "type": "RLIMIT_CORE", "soft": 0, "hard": 0 },
+      { "type": "RLIMIT_NOFILE", "soft": 256, "hard": 256 }
+    ]
+  },
+  "root": { "path": "/rootfs", "readonly": true },
+  "mounts": [
+    { "destination": "/proc", "type": "proc", "source": "proc", "options": ["nosuid", "noexec", "nodev"] }
+  ],
+  "linux": {
+    "cgroupsPath": "/@ID@",
+    "resources": {
+      "memory": { "limit": 402653184, "swap": 402653184 },
+      "cpu": { "quota": 100000, "period": 100000 },
+      "pids": { "limit": 256 }
+    },
+    "namespaces": [
+      { "type": "pid" },
+      { "type": "network" },
+      { "type": "ipc" },
+      { "type": "uts" },
+      { "type": "mount" }
+    ]
+  }
+}

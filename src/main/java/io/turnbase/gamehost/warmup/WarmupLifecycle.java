@@ -6,6 +6,7 @@ import io.turnbase.gamehost.espresso.EspressoContextFactory;
 import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
 
@@ -18,6 +19,10 @@ import org.springframework.stereotype.Component;
  * <p>Off by default ({@code turnbase.gamehost.warmup-enabled}): the warm-up is a second Espresso
  * boot in the JVM, and that is the boot that wedges (game-host-internals.md §11, IMP-M16-03).
  */
+@ConditionalOnProperty(
+    name = "turnbase.gamehost.runtime",
+    havingValue = "espresso",
+    matchIfMissing = true)
 @Component
 class WarmupLifecycle implements SmartLifecycle {
 
