@@ -112,11 +112,21 @@ final class GameSandbox implements GameBridge, AutoCloseable {
     Reply reply = exchange(callTimeout, op, bytes);
     return switch (reply.status()) {
       case OK -> reply.text();
-      case CODE_LOAD_ERROR -> throw new CodeLoadFailedException(reply.text());
-      case UNEXPECTED_ERROR ->
-          throw new GameCallFailedException(
-              GameFailureKind.GAME_FAILURE_KIND_HANDLER_EXCEPTION, reply.text());
+      case CODE_LOAD_ERROR -> {
+        // Only the calls that load the game may report this; from any other it is a failed handler,
+        // whatever the guest claims.
+        if (op == Op.CREATE_SESSION || op == Op.RESTORE_SESSION) {
+          throw new CodeLoadFailedException(reply.text());
+        }
+        throw handlerFailed(reply);
+      }
+      case UNEXPECTED_ERROR -> throw handlerFailed(reply);
     };
+  }
+
+  private static GameCallFailedException handlerFailed(Reply reply) {
+    return new GameCallFailedException(
+        GameFailureKind.GAME_FAILURE_KIND_HANDLER_EXCEPTION, reply.text());
   }
 
   private synchronized Reply exchange(Duration timeout, Op op, byte[]... arguments) {

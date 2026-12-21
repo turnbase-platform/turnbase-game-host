@@ -10,6 +10,7 @@
       "-XX:TieredStopAtLevel=1",
       "-XX:+UseSerialGC",
       "-XX:-UsePerfData",
+      "-XX:+DisplayVMOutputToStderr",
       "-XX:+ExitOnOutOfMemoryError",
       "-Xmx160m",
       "-XX:MaxMetaspaceSize=96m",
@@ -30,7 +31,8 @@
   },
   "root": { "path": "/rootfs", "readonly": true },
   "mounts": [
-    { "destination": "/proc", "type": "proc", "source": "proc", "options": ["nosuid", "noexec", "nodev"] }
+    { "destination": "/proc", "type": "proc", "source": "proc", "options": ["nosuid", "noexec", "nodev"] },
+    { "destination": "/tmp", "type": "tmpfs", "source": "tmpfs", "options": ["ro", "nosuid", "noexec", "nodev"] }
   ],
   "linux": {
     "cgroupsPath": "/@ID@",
@@ -45,6 +47,21 @@
       { "type": "ipc" },
       { "type": "uts" },
       { "type": "mount" }
-    ]
+    ],
+    "seccomp": {
+      "defaultAction": "SCMP_ACT_ALLOW",
+      "architectures": ["SCMP_ARCH_X86_64"],
+      "syscalls": [
+        {
+          "names": [
+            "execve", "execveat", "fork", "vfork", "socket", "socketpair", "ptrace",
+            "process_vm_readv", "process_vm_writev", "unshare", "setns", "mount", "umount2",
+            "chroot", "pivot_root", "memfd_create", "io_uring_setup"
+          ],
+          "action": "SCMP_ACT_ERRNO",
+          "errnoRet": 1
+        }
+      ]
+    }
   }
 }

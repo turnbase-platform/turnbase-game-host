@@ -11,9 +11,9 @@ import java.net.URLConnection;
 import java.net.URLStreamHandler;
 import java.util.Collections;
 import java.util.Enumeration;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarInputStream;
 import org.jspecify.annotations.Nullable;
@@ -24,7 +24,7 @@ import org.jspecify.annotations.Nullable;
  */
 final class InMemoryGameLoader extends ClassLoader {
 
-  private final Map<String, byte[]> entries = new HashMap<>();
+  private final Map<String, byte[]> entries = new ConcurrentHashMap<>();
 
   InMemoryGameLoader(byte[] jar, ClassLoader parent) {
     super("game", parent);

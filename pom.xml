@@ -293,6 +293,18 @@
   <build>
     <plugins>
       <!--
+        Without `clean`, the jar plugin sees the jar that `repackage` rewrote as up to date, and the
+        shade below then finds its classes under BOOT-INF/ and builds a guest-bridge jar without the
+        bridge. Always starting from a fresh plain jar avoids that.
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <forceCreation>true</forceCreation>
+        </configuration>
+      </plugin>
+      <!--
         The guest bridge JAR (game-host-internals.md §3.6): a second, classifier'd artifact of
         this same module, deliberately NOT relocated — the game's own classes must resolve
         io.turnbase.gdk.* and com.fasterxml.jackson.annotation.* by their real names

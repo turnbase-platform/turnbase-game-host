@@ -1,0 +1,4 @@
+*
+!sandbox/sandbox.json
+!target/*-guest-bridge.jar
+!target/classes/io/turnbase/gamehost/launcher

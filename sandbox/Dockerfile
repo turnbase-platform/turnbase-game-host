@@ -16,7 +16,7 @@ RUN /jre/bin/java -XX:ArchiveClassesAtExit=/app/sandbox.jsa -XX:TieredStopAtLeve
 # Only the shared libraries the JVM is linked against.
 RUN mkdir -p /rootfs/proc /rootfs/tmp && cp -a /jre /app /rootfs/ && \
     find /jre -name '*.so' -o -path '*/bin/java' | xargs -n1 ldd 2>/dev/null | \
-      awk '$3 ~ /^\// {print $3} $1 ~ /^\// {print $1}' | grep -v ^/jre | sort -u | \
+      awk '$3 ~ /^\// {print $3} $1 ~ /^\// {print $1}' | grep -vE '^/(jre|opt)/' | sort -u | \
       while read -r lib; do mkdir -p "/rootfs$(dirname "$lib")" && cp -L "$lib" "/rootfs$lib"; done && \
     chmod -R a+rX,a-w /rootfs
 
