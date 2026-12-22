@@ -10,9 +10,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
- * The shaded {@code guest-bridge} jar is what production puts on the guest classpath (§4.2), and
- * the Espresso tests run on the test classpath instead, so nothing else notices when the jar
- * packages the SDK but not the bridge itself — the failure IMP-M3-10's live round trip found.
+ * The shaded {@code guest-bridge} jar is what the sandbox image is built from. Seen once: a jar
+ * with the SDK in it but not the bridge itself.
  */
 class GuestBridgeJarIT {
 

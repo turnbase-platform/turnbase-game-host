@@ -16,7 +16,7 @@ docker build -f sandbox/Dockerfile -t turnbase/game-sandbox:dev .
 
 `launcher.yml` is how it must be started, and the tests start it from that file. It has no network,
 no shell and four capabilities, and shares one Unix socket with the Game Host. `turnbase-platform`
-holds copies of these three files; after a change run `scripts/sync-sandbox-files.sh` in the umbrella
+holds copies of `launcher.yml`, `seccomp.json` and `apparmor`; after a change run `scripts/sync-sandbox-files.sh` in the umbrella
 repository.
 
 - `seccomp.json` allows 247 system calls: Docker's own list without what the launcher never uses

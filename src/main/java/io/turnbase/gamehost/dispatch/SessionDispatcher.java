@@ -4,9 +4,9 @@ import static net.logstash.logback.argument.StructuredArguments.kv;
 
 import com.google.protobuf.ByteString;
 import io.grpc.Status;
-import io.turnbase.gamehost.espresso.ContextKey;
 import io.turnbase.gamehost.runtime.CallLimits;
 import io.turnbase.gamehost.runtime.CodeLoadFailedException;
+import io.turnbase.gamehost.runtime.ContextKey;
 import io.turnbase.gamehost.runtime.GameBridge;
 import io.turnbase.gamehost.runtime.GameCallFailedException;
 import io.turnbase.gamehost.runtime.GameRuntime;
@@ -32,7 +32,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
-import org.graalvm.polyglot.PolyglotException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -130,7 +129,7 @@ public final class SessionDispatcher {
                     () ->
                         bridge.createSession(
                             sessionId, request.getEntryPointFqcn(), teamsJson, parametersJson));
-          } catch (PolyglotException | CodeLoadFailedException e) {
+          } catch (CodeLoadFailedException e) {
             disposeGuestSession(sessionId, key);
             throw new GameHostStatusException(
                 Status.FAILED_PRECONDITION

@@ -1,6 +1,6 @@
 package io.turnbase.gamehost.dispatch;
 
-import io.turnbase.gamehost.espresso.ContextKey;
+import io.turnbase.gamehost.runtime.ContextKey;
 import org.jspecify.annotations.Nullable;
 
 /** The Redis-persisted {@code session:{sessionId}} record (game-host-internals.md §8.1/§13). */

@@ -15,7 +15,7 @@
   <packaging>jar</packaging>
 
   <name>turnbase-game-host</name>
-  <description>TurnBase Game Host — GraalVM CE for JDK 21, Espresso guest contexts, gRPC to the
+  <description>TurnBase Game Host — runs every game room in a gVisor sandbox of its own, gRPC to the
     Platform Monolith.</description>
 
   <licenses>
@@ -48,11 +48,6 @@
     <grpc.version>1.84.0</grpc.version>
     <jspecify.version>1.0.1</jspecify.version>
     <assertj.version>3.27.7</assertj.version>
-    <!--
-      Espresso on GraalVM CE for JDK 21, pinned to the exact build the spike verified
-      (espresso-spike-results.md) — not the Oracle build tested alongside it for comparison.
-    -->
-    <espresso.version>23.1.2</espresso.version>
 
     <!--
       §7.1's artifact fetch: the v2 S3 client, shared shape with turnbase-platform's
@@ -179,24 +174,6 @@
     </dependency>
 
     <!--
-      Espresso (Java-on-Truffle), as Maven artifacts — gu was removed in GraalVM for
-      JDK 21+, so there is nothing to provision into the image (CLAUDE.md). polyglot is
-      the Context/Engine API; java-community pulls in the CE Espresso runtime + resources
-      at runtime scope.
-    -->
-    <dependency>
-      <groupId>org.graalvm.polyglot</groupId>
-      <artifactId>polyglot</artifactId>
-      <version>${espresso.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>org.graalvm.polyglot</groupId>
-      <artifactId>java-community</artifactId>
-      <version>${espresso.version}</version>
-      <type>pom</type>
-    </dependency>
-
-    <!--
       §7.1's artifact fetch: MinIO locally, S3 in production, via endpoint override
       (game-host-internals.md §7.1, FR-LOAD-001/002) — same client shape as
       turnbase-platform's ArtifactStoreConfig.
@@ -310,10 +287,9 @@
         this same module, deliberately NOT relocated — the game's own classes must resolve
         io.turnbase.gdk.* and com.fasterxml.jackson.annotation.* by their real names
         (bundle-format.md F4). artifactSet/includes keeps this to exactly the guest bridge's
-        contents; everything else this module depends on (Spring, gRPC, Espresso, AWS SDK, …)
-        stays out. The filter on this project's own artifact keeps only the bridge package —
-        the host shim, gRPC service and Espresso context-management classes must never ship into
-        the guest classpath.
+        contents; everything else this module depends on (Spring, gRPC, AWS SDK, …)
+        stays out. The filter on this project's own artifact keeps only the bridge and
+        its wire format: nothing else of the Game Host may ship into a sandbox.
       -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -494,12 +470,6 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
-          <!--
-            One JVM per test class. A JVM can create only about a dozen Espresso contexts in its
-            lifetime, closed or not ("Cannot load library: eden", ADR-0019), and the Espresso tests
-            together spend more than that.
-          -->
-          <reuseForks>false</reuseForks>
           <excludedGroups>${perf.excludedGroups}</excludedGroups>
           <groups>${perf.groups}</groups>
           <includes>

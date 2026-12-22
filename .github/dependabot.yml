@@ -26,11 +26,6 @@ updates:
       # (own milestone, Jackson/Testcontainers moves with it), not a routine update.
       - dependency-name: org.springframework.boot:spring-boot-starter-parent
         versions: ['>=5.0.0']
-      # Pinned to the EXACT build espresso-spike-results.md verified (conventions.md
-      # "a check that fires is fixed, or suppressed at the site with a reason" — here the
-      # exactness is the point, not a check). Any bump, patch included, is a deliberate
-      # re-run of the spike, never a routine update.
-      - dependency-name: org.graalvm.polyglot:*
     groups:
       spring:
         patterns:
@@ -64,11 +59,8 @@ updates:
       interval: weekly
     open-pull-requests-limit: 0
     ignore:
-      # No CE build exists for JDK 23+ (CLAUDE.md) — a major bump here is the same
-      # deliberate-upgrade case as the Espresso artifacts above. Dependabot's docker
-      # dependency-name omits the registry host — "ghcr.io/graalvm/jdk-community" (the
-      # full image reference) never matched, and PR #3 (25.0.2) is the proof.
-      - dependency-name: graalvm/jdk-community
+      # The Java version is one decision for the build, the image and the sandbox (CLAUDE.md).
+      - dependency-name: eclipse-temurin
         versions: ['>=22']
     commit-message:
       prefix: chore

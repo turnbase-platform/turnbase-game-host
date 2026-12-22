@@ -17,11 +17,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 /**
- * Drives {@link GameEntrypoint} directly on the host JVM — no Espresso context — to exercise the
- * branches {@code GameBridgeClientEspressoTest} does not reach (code-load failures, handler
- * exceptions, malformed hook output). This is exactly the same class production runs inside
- * Espresso; nothing here is Espresso-specific, so plain host-side JUnit is a faithful way to reach
- * these paths for coverage without paying an Espresso context's cost per branch.
+ * Drives {@link GameEntrypoint}, the class that runs inside every sandbox, directly in the test's
+ * own JVM: normal calls, code-load failures, handler exceptions and malformed hook output.
  */
 class GameEntrypointTest {
 
@@ -225,17 +222,6 @@ class GameEntrypointTest {
 
     assertThat(envelope).contains("\"status\":\"FAILED\"");
     assertThat(envelope).contains("\"failureKind\":\"MALFORMED_OUTPUT\"");
-  }
-
-  @Test
-  void disposeSessionEndsTheSessionsLifecycle() {
-    String sessionId = UUID.randomUUID().toString();
-    entrypoint.createSession(sessionId, COUNTING_GAME_FQCN, "[]", "{\"start\":0}");
-
-    entrypoint.disposeSession(sessionId);
-
-    assertThatThrownBy(() -> entrypoint.processAction(sessionId, "{\"count\":0}", "{}", "{}"))
-        .isInstanceOf(IllegalStateException.class);
   }
 
   private static String teamsJson(UUID teamId, UUID playerId) {

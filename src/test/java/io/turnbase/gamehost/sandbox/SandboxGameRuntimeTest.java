@@ -5,9 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
-import io.turnbase.gamehost.espresso.ContextKey;
 import io.turnbase.gamehost.runtime.CallLimits;
 import io.turnbase.gamehost.runtime.CodeLoadFailedException;
+import io.turnbase.gamehost.runtime.ContextKey;
 import io.turnbase.gamehost.runtime.GameBridge;
 import io.turnbase.gamehost.runtime.GameCallFailedException;
 import io.turnbase.gamehost.runtime.GameRuntimeUnavailableException;

@@ -3,7 +3,7 @@ package io.turnbase.gamehost.registration;
 import static net.logstash.logback.argument.StructuredArguments.kv;
 
 import io.grpc.stub.StreamObserver;
-import io.turnbase.gamehost.espresso.ContextKey;
+import io.turnbase.gamehost.runtime.ContextKey;
 import io.turnbase.grpc.gamehost.v1.DeregisterRequest;
 import io.turnbase.grpc.gamehost.v1.GameHostRegistryServiceGrpc.GameHostRegistryServiceBlockingStub;
 import io.turnbase.grpc.gamehost.v1.GameHostRegistryServiceGrpc.GameHostRegistryServiceStub;

@@ -1,7 +1,7 @@
 /**
- * TurnBase Game Host — application root. Runs Java game backends, in an Espresso guest context or a
- * gVisor sandbox (ADR-0023), and speaks gRPC to the Platform Monolith. Spring Modulith does not
- * apply here (CLAUDE.md); this is one bounded service, not a feature-partitioned monolith.
+ * TurnBase Game Host — application root. Runs each game room in a gVisor sandbox of its own
+ * (ADR-0023) and speaks gRPC to the Platform Monolith. Spring Modulith does not apply here
+ * (CLAUDE.md); this is one bounded service, not a feature-partitioned monolith.
  */
 @NullMarked
 package io.turnbase.gamehost;

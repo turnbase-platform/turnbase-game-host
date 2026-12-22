@@ -58,6 +58,15 @@ class LauncherPrivilegesIT {
     assertThat(succeeds("$b mkdir -p /run/bundles/ok && $b test -d /run/bundles/ok")).isTrue();
   }
 
+  /** Group 999 may open the launcher's socket, and a sandbox would inherit it. */
+  @Test
+  void theStarterDropsTheGroupsKubernetesAdds() throws Exception {
+    String hasGroup = "$b grep -q '^Groups:.*999' /proc/self/status";
+    assertThat(succeeds(hasGroup)).isTrue();
+    assertThat(succeeds("/usr/local/bin/launch " + hasGroup)).isFalse();
+    assertThat(succeeds("/usr/local/bin/launch $b true")).isTrue();
+  }
+
   @ParameterizedTest
   @ValueSource(
       strings = {

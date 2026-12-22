@@ -26,6 +26,10 @@ RUN mkdir -p /rootfs/proc /rootfs/tmp && cp -a /jre /app /rootfs/ && \
 RUN mkdir -p /launcher/tmp && cd /rootfs && cp -a $(ls | grep -vxE 'app|jre|proc|tmp') /launcher/ && \
     install -d -g 999 -m 2750 /launcher/run/turnbase-sandbox
 
+FROM gcc:14 AS launch
+COPY sandbox/launch.c /src/
+RUN gcc -static -O2 -Wall -Wextra -Werror -s -o /launch /src/launch.c
+
 # gVisor, pinned by content. Of what the archive holds, only what starting a sandbox runs: not the
 # containerd shim, the metrics server, or the checkpoint and network helpers.
 FROM debian:13-slim AS gvisor
@@ -40,6 +44,7 @@ FROM scratch
 COPY --from=build /launcher /
 COPY --from=build /rootfs /rootfs
 COPY --from=gvisor /gvisor /usr/local/bin
+COPY --from=launch /launch /usr/local/bin/launch
 COPY target/classes/io/turnbase/gamehost/launcher /opt/launcher/classes/io/turnbase/gamehost/launcher
 COPY sandbox/sandbox.json /etc/turnbase/sandbox.json
-ENTRYPOINT ["/rootfs/jre/bin/java", "-XX:+UseSerialGC", "-Xmx64m", "-cp", "/opt/launcher/classes", "io.turnbase.gamehost.launcher.SandboxLauncher"]
+ENTRYPOINT ["/usr/local/bin/launch", "/rootfs/jre/bin/java", "-XX:+UseSerialGC", "-Xmx64m", "-cp", "/opt/launcher/classes", "io.turnbase.gamehost.launcher.SandboxLauncher"]

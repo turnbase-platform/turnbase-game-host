@@ -34,11 +34,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
 /**
- * The invocation entrypoint (game-host-internals.md §3.3) — the single class the host shim obtains
- * a {@code Value} handle to and drives with String/primitive arguments only. One instance lives per
- * Espresso context (one per {@code ContextKey}, §6.1); it tracks one {@code TurnBaseGame} instance
- * per live session (§6.2), instantiated at {@link #createSession} and discarded at {@link
- * #disposeSession}.
+ * The invocation entrypoint (game-host-internals.md §3.3) — what {@link SandboxMain} calls for
+ * every request, with strings only. It keeps one {@code TurnBaseGame} instance per live session
+ * (§6.2), from {@link #createSession} until the process ends.
  */
 public final class GameEntrypoint {
 
@@ -46,12 +44,15 @@ public final class GameEntrypoint {
   private final ConcurrentMap<String, Session> sessions = new ConcurrentHashMap<>();
   private final ClassLoader gameLoader;
 
-  /** The game is on the same class path as this bridge (Espresso contexts). */
+  /** For a game on the same class path as this bridge: the warm-up, and tests. */
   public GameEntrypoint() {
     this(GameEntrypoint.class.getClassLoader());
   }
 
-  /** The game's classes come from {@code gameLoader} (sandboxes, where the jar arrives late). */
+  /**
+   * The game's classes come from {@code gameLoader} (the uploaded jar, which arrives over the
+   * pipe).
+   */
   GameEntrypoint(ClassLoader gameLoader) {
     this.gameLoader = gameLoader;
   }
@@ -180,15 +181,6 @@ public final class GameEntrypoint {
       return PlatformJson.viewFailure("MALFORMED_OUTPUT", describe(e));
     }
     return PlatformJson.viewSuccess(viewJson);
-  }
-
-  public void disposeSession(String sessionId) {
-    sessions.remove(sessionId);
-  }
-
-  /** How many game instances this context currently holds — one per live session (§6.2). */
-  public int liveSessionCount() {
-    return sessions.size();
   }
 
   /**

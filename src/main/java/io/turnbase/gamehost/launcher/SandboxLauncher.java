@@ -21,7 +21,8 @@ import org.jspecify.annotations.Nullable;
  * one sandbox, one use. The client sends no parameters and its bytes are never interpreted here, so
  * the socket offers exactly one capability: talking to one more blank sandbox.
  *
- * <p>A few sandboxes are kept booted. They hold no game yet, so any room can take any of them.
+ * <p>A few sandboxes are kept booted. They hold no game yet, so any room can take any of them. They
+ * come on top of the rooms the launcher has space for, so waiting sandboxes never refuse a room.
  */
 public final class SandboxLauncher {
 
@@ -35,19 +36,19 @@ public final class SandboxLauncher {
   private final Semaphore refill = new Semaphore(0);
   private final LinkedBlockingDeque<Sandbox> pool = new LinkedBlockingDeque<>();
 
-  private SandboxLauncher(String specTemplate, int poolSize, int maxSandboxes) {
+  private SandboxLauncher(String specTemplate, int poolSize, int maxRooms) {
     this.specTemplate = specTemplate;
     this.poolSize = poolSize;
-    this.capacity = new Semaphore(maxSandboxes);
+    this.capacity = new Semaphore(maxRooms + poolSize);
   }
 
   public static void main(String[] args) throws IOException {
     Path socket = socket();
     int poolSize = Integer.parseInt(setting("SANDBOX_POOL_SIZE", "2"));
-    int maxSandboxes = Integer.parseInt(setting("SANDBOX_MAX", "16"));
+    int maxRooms = Integer.parseInt(setting("SANDBOX_MAX", "50"));
 
     enableLimits();
-    SandboxLauncher launcher = new SandboxLauncher(Files.readString(SPEC), poolSize, maxSandboxes);
+    SandboxLauncher launcher = new SandboxLauncher(Files.readString(SPEC), poolSize, maxRooms);
     Thread.ofPlatform().name("pool").daemon().start(launcher::keepPoolFull);
     launcher.serve(socket);
   }

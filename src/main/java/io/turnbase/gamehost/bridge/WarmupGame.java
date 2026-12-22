@@ -15,11 +15,10 @@ import io.turnbase.gdk.result.ViewResult;
 import java.util.Map;
 
 /**
- * The trivial game the Game Host drives through a synthetic session before it reports readiness
- * (IMP-M7-09), so the first real {@code START_GAME} does not pay the Truffle/Espresso warm-up. It
- * exercises every guest-boundary path a real session does — init, action (state and view
- * serialization, both a per-player and a game-over effect), resync — and is never reachable as a
- * catalog game.
+ * The trivial game a sandbox plays with itself before it takes a real one, so that the classes a
+ * session needs are loaded, or already in the image's class-data archive. It exercises every
+ * guest-boundary path a real session does — init, action (state and view serialization, both a
+ * per-player and a game-over effect), resync — and is never reachable as a catalog game.
  */
 public final class WarmupGame implements TurnBaseGame<WarmupGame.State> {
 

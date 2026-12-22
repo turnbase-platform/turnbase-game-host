@@ -8,7 +8,7 @@ import io.grpc.Status;
 import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.inprocess.InProcessServerBuilder;
 import io.grpc.stub.StreamObserver;
-import io.turnbase.gamehost.espresso.ContextKey;
+import io.turnbase.gamehost.runtime.ContextKey;
 import io.turnbase.grpc.gamehost.v1.DeregisterRequest;
 import io.turnbase.grpc.gamehost.v1.DeregisterResponse;
 import io.turnbase.grpc.gamehost.v1.GameHostRegistryServiceGrpc;

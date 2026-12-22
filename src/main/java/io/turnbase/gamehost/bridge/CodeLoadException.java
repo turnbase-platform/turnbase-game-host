@@ -7,8 +7,7 @@ package io.turnbase.gamehost.bridge;
  * entrypoint contract (game-host-internals.md §3.3, §7.2) narrows the envelope's {@code
  * failureKind} to {@code HANDLER_EXCEPTION}/{@code MALFORMED_OUTPUT}/{@code STATE_TOO_LARGE}, and a
  * session that never got an instance to invoke never reaches those hooks in the first place. So
- * this crosses the polyglot boundary as an ordinary thrown exception — the host shim sees it
- * wrapped in a {@code PolyglotException}, which the gRPC service (IMP-M3-04) translates to
+ * {@link SandboxMain} answers with {@code CODE_LOAD_ERROR}, which the dispatcher translates to
  * transport {@code FAILED_PRECONDITION}.
  */
 public final class CodeLoadException extends RuntimeException {

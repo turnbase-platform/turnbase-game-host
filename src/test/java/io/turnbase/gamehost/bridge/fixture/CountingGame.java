@@ -14,9 +14,8 @@ import io.turnbase.gdk.result.ViewResult;
 import java.util.Map;
 
 /**
- * A minimal {@code TurnBaseGame} used only to drive {@code GameEntrypoint} through a real Espresso
- * context ({@code GameEntrypointEspressoTest}) — not itself a unit under test. Counts up from a
- * configured start; the acting player wins once the count reaches {@code target}.
+ * A minimal {@code TurnBaseGame} for tests of the bridge, the dispatcher and the sandboxes. Counts
+ * up from a configured start; the acting player wins once the count reaches {@code target}.
  */
 public final class CountingGame implements TurnBaseGame<CountState> {
 

@@ -28,16 +28,15 @@ class GameHostPropertiesTest {
               assertThat(properties.grpc().port()).isEqualTo(9090);
               assertThat(properties.grpc().maxMessageSize()).isEqualTo(DataSize.ofMegabytes(32));
               assertThat(properties.handlerTimeout()).isEqualTo(Duration.ofSeconds(5));
-              assertThat(properties.interruptEscalationGrace()).isEqualTo(Duration.ofSeconds(5));
               assertThat(properties.contextIdleEviction()).isEqualTo(Duration.ofMinutes(5));
-              assertThat(properties.memoryPressureThreshold()).isEqualTo("80%");
               assertThat(properties.redisUnavailableWindow()).isEqualTo(Duration.ofSeconds(60));
               assertThat(properties.retryLimit()).isEqualTo(3);
-              assertThat(properties.guestJavaHome()).isEqualTo("/opt/graalvm-guest-jdk21");
               assertThat(properties.orchestrationAddress()).isEqualTo("platform:8080");
-              assertThat(properties.wedgeMarker()).isEqualTo("/tmp/turnbase-wedged");
-              assertThat(properties.maxConcurrentBoots()).isEqualTo(2);
               assertThat(properties.advertisedAddress()).isNull();
+              assertThat(properties.sandbox().socket())
+                  .isEqualTo("/run/turnbase-sandbox/launcher.sock");
+              assertThat(properties.sandbox().startTimeout()).isEqualTo(Duration.ofSeconds(10));
+              assertThat(properties.sandbox().maxSlowCalls()).isEqualTo(8);
             });
   }
 

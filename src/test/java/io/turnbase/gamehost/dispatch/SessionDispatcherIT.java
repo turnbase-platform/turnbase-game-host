@@ -5,10 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.google.protobuf.ByteString;
 import io.grpc.Status;
-import io.turnbase.gamehost.espresso.ContextKey;
-import io.turnbase.gamehost.espresso.EspressoContextFactory;
-import io.turnbase.gamehost.espresso.EspressoGameRuntime;
-import io.turnbase.gamehost.espresso.GameContextManager;
+import io.turnbase.gamehost.bridge.GameEntrypoint;
+import io.turnbase.gamehost.runtime.ContextKey;
+import io.turnbase.gamehost.runtime.GameBridge;
+import io.turnbase.gamehost.runtime.GameRuntime;
 import io.turnbase.grpc.gamehost.v1.ActionInput;
 import io.turnbase.grpc.gamehost.v1.CreateSessionRequest;
 import io.turnbase.grpc.gamehost.v1.PlayerRef;
@@ -19,17 +19,18 @@ import io.turnbase.grpc.gamehost.v1.Team;
 import io.turnbase.grpc.gamehost.v1.TerminateSessionRequest;
 import io.turnbase.grpc.gamehost.v1.TerminateSessionResponse;
 import java.nio.file.Path;
-import java.time.Duration;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.jspecify.annotations.Nullable;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
@@ -40,21 +41,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * Drives {@link SessionDispatcher} end to end against a real Espresso context (the {@code
- * fixture.CountingGame} guest game) and a real Redis (conventions.md §3: Testcontainers, never
- * Docker Compose). Covers IMP-M3-04's Done-when clause — {@code TerminateSession} idempotency and
- * {@code NOT_FOUND} scoped to {@code ProcessInput}/{@code Resync} only — plus the surrounding
- * dispatch flow that makes that clause meaningful (game-host-internals.md §9.1/§9.3).
- *
- * <p>{@code sdkJarPath} is set to this JVM's own test classpath, same reasoning as {@code
- * GameBridgeClientEspressoTest}: the shaded {@code guest-bridge} jar is a {@code prepare-package}
- * artifact of this module and does not exist when tests run, but the test classpath already carries
- * the {@code io.turnbase.gamehost.bridge} classes, the SDK, Jackson and the fixture game.
- *
- * <p>The context manager is shared (static) across every test method rather than rebuilt per
- * method: every method targets the same {@code ContextKey}, so a fresh manager per method would
- * just mean one more real Espresso context, and the suite already runs several other
- * Espresso-backed test classes in the same forked JVM.
+ * Drives {@link SessionDispatcher} against a real Redis and {@code fixture.CountingGame}, which
+ * runs in this JVM: what is tested is the dispatcher, and {@link SandboxedGamesIT} covers games in
+ * real sandboxes. Covers {@code TerminateSession} idempotency, {@code NOT_FOUND} scoped to {@code
+ * ProcessInput}/{@code Resync} only, replays and recovery (game-host-internals.md §9.1/§9.3).
  */
 @Testcontainers
 class SessionDispatcherIT {
@@ -65,12 +55,7 @@ class SessionDispatcherIT {
 
   private static final String ENTRY_POINT_FQCN = "io.turnbase.gamehost.bridge.fixture.CountingGame";
 
-  private static final GameContextManager contextManager =
-      new GameContextManager(
-          new EspressoContextFactory(
-              System.getProperty("java.home"), System.getProperty("java.class.path")),
-          Duration.ofMinutes(5),
-          0.95);
+  private static final InProcessRuntime runtime = new InProcessRuntime();
 
   /** Set by a test to hold a handler inside the session lock: resolving the artifact blocks. */
   private static volatile @Nullable CountDownLatch resolverGate;
@@ -91,13 +76,6 @@ class SessionDispatcherIT {
         return Path.of(".");
       };
 
-  private static final ContextKey KEY = new ContextKey("tic-tac-toe", "1.0.0");
-
-  @AfterAll
-  static void closeContextManager() {
-    contextManager.close();
-  }
-
   private SessionDispatcher newDispatcher() {
     return newDispatcher(newRecordStore(), new TerminatedSessions());
   }
@@ -113,8 +91,7 @@ class SessionDispatcherIT {
   }
 
   private SessionDispatcher newDispatcher(SessionRecordStore store, TerminatedSessions terminated) {
-    return new SessionDispatcher(
-        new EspressoGameRuntime(contextManager), artifactResolver, store, terminated);
+    return new SessionDispatcher(runtime, artifactResolver, store, terminated);
   }
 
   private static TerminateSessionRequest terminateRequest(String sessionId) {
@@ -122,7 +99,7 @@ class SessionDispatcherIT {
   }
 
   private static int guestSessions() {
-    return contextManager.find(KEY).orElseThrow().bridgeClient().liveSessionCount();
+    return runtime.held.size();
   }
 
   private static void assertNotFound(ThrowingCallable call) {
@@ -275,7 +252,7 @@ class SessionDispatcherIT {
     first.createSession(createRequest(sessionId));
     first.processInput(actionRequest(sessionId, 1, 3));
 
-    // A second dispatcher instance, sharing only the context manager and Redis, simulates this
+    // A second dispatcher instance, sharing only the runtime and Redis, simulates this
     // host's per-session tracking having been lost (§9.3): its own `localSessions` map is empty,
     // so the next input for this session must go through `restoreSession` rather than fail.
     SessionDispatcher recovered = newDispatcher();
@@ -291,7 +268,7 @@ class SessionDispatcherIT {
     SessionDispatcher dispatcher = newDispatcher(newRecordStore(), terminated);
     dispatcher.createSession(createRequest(UUID.randomUUID().toString()));
     int guestBefore = guestSessions();
-    int activeBefore = contextManager.activeSessionCount();
+    int activeBefore = runtime.activeSessionCount();
     int trackedBefore = dispatcher.trackedSessionCount();
     int terminatedBefore = terminated.size();
 
@@ -303,7 +280,7 @@ class SessionDispatcherIT {
     }
 
     assertThat(dispatcher.trackedSessionCount()).isEqualTo(trackedBefore);
-    assertThat(contextManager.activeSessionCount()).isEqualTo(activeBefore);
+    assertThat(runtime.activeSessionCount()).isEqualTo(activeBefore);
     assertThat(guestSessions()).isEqualTo(guestBefore);
     assertThat(terminated.size() - terminatedBefore).isEqualTo(1_000);
     assertThat(terminated.size()).isLessThanOrEqualTo(TerminatedSessions.MAX_ENTRIES);
@@ -364,5 +341,82 @@ class SessionDispatcherIT {
     assertThat(guestSessions()).isEqualTo(guestWithSession - 1);
     assertThat(dispatcher.trackedSessionCount()).isZero();
     assertThat(newRecordStore().find(sessionId)).isEmpty();
+  }
+
+  /** One bridge for all sessions, on the test class path. */
+  private static final class InProcessRuntime implements GameRuntime {
+    private final GameEntrypoint entrypoint = new GameEntrypoint();
+    private final Set<String> held = ConcurrentHashMap.newKeySet();
+    private final AtomicInteger active = new AtomicInteger();
+
+    @Override
+    public GameBridge bridge(String sessionId, ContextKey key, Path artifact) {
+      return new GameBridge() {
+        @Override
+        public String createSession(String id, String fqcn, String teams, String parameters) {
+          held.add(id);
+          return entrypoint.createSession(id, fqcn, teams, parameters);
+        }
+
+        @Override
+        public void restoreSession(String id, String fqcn) {
+          held.add(id);
+          entrypoint.restoreSession(id, fqcn);
+        }
+
+        @Override
+        public String processAction(String id, String state, String player, String payload) {
+          return entrypoint.processAction(id, state, player, payload);
+        }
+
+        @Override
+        public String processPlayerJoined(String id, String state, String player) {
+          return entrypoint.processPlayerJoined(id, state, player);
+        }
+
+        @Override
+        public String processPlayerLeft(String id, String state, String player, String reason) {
+          return entrypoint.processPlayerLeft(id, state, player, reason);
+        }
+
+        @Override
+        public String resync(String id, String state, String viewer, String role) {
+          return entrypoint.resync(id, state, viewer, role);
+        }
+      };
+    }
+
+    @Override
+    public boolean holds(String sessionId) {
+      return held.contains(sessionId);
+    }
+
+    @Override
+    public void sessionStarted(String sessionId, ContextKey key) {
+      active.incrementAndGet();
+    }
+
+    @Override
+    public void sessionEnded(String sessionId, ContextKey key) {
+      active.decrementAndGet();
+    }
+
+    @Override
+    public void dispose(String sessionId, ContextKey key) {
+      held.remove(sessionId);
+    }
+
+    @Override
+    public void abort(String sessionId) {}
+
+    @Override
+    public Set<ContextKey> liveContextKeys() {
+      return Set.of();
+    }
+
+    @Override
+    public int activeSessionCount() {
+      return active.get();
+    }
   }
 }

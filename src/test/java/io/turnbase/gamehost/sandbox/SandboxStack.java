@@ -41,12 +41,17 @@ public final class SandboxStack implements AutoCloseable {
   private final GenericContainer<?> launcher;
   private final GenericContainer<?> relay;
 
-  @SuppressWarnings("resource") // closed in close()
   public SandboxStack(int poolSize) {
+    this(poolSize, 50);
+  }
+
+  @SuppressWarnings("resource") // closed in close()
+  SandboxStack(int poolSize, int maxRooms) {
     buildImage();
     launcher =
         confined(IMAGE, volume)
             .withEnv("SANDBOX_POOL_SIZE", String.valueOf(poolSize))
+            .withEnv("SANDBOX_MAX", String.valueOf(maxRooms))
             .waitingFor(Wait.forLogMessage(".*sandbox-launcher ready.*", 1));
     relay =
         new GenericContainer<>(DockerImageName.parse("alpine/socat:1.8.0.3"))
@@ -72,6 +77,8 @@ public final class SandboxStack implements AutoCloseable {
         .withCreateContainerCmdModifier(
             command ->
                 java.util.Objects.requireNonNull(command.getHostConfig())
+                    // As Kubernetes' fsGroup does.
+                    .withGroupAdd(List.of("999"))
                     .withReadonlyRootfs((Boolean) service.get("read_only"))
                     .withBinds(Bind.parse(volume + ":/run/turnbase-sandbox"))
                     .withCapDrop(capabilities(service, "cap_drop"))

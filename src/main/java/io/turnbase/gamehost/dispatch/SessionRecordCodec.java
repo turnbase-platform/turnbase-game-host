@@ -1,6 +1,6 @@
 package io.turnbase.gamehost.dispatch;
 
-import io.turnbase.gamehost.espresso.ContextKey;
+import io.turnbase.gamehost.runtime.ContextKey;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;

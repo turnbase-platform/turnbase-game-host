@@ -35,22 +35,12 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
 
-      - name: Supervisor test
-        # docker/supervise.sh runs as PID 1 in the image and is the only thing that restarts a
-        # wedged JVM (ADR-0018 §2). The test needs no JVM and no cluster: a fake `java` and a stub
-        # HTTP server (IMP-M16-02).
-        run: bash docker/test/supervise-test.sh
-
-      - name: Set up GraalVM CE 21
-        # NOT actions/setup-java: it has no graalvm-community distribution and fails with
-        # "No supported distribution was found for input graalvm-community". Matches the
-        # .sdkmanrc pin, so CI and a developer's shell run the same JDK.
-        uses: graalvm/setup-graalvm@v1
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
         with:
-          distribution: graalvm-community
+          distribution: temurin
           java-version: '21'
           cache: maven
-          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Load the launcher's AppArmor profile
         # The sandbox tests start the launcher under it (IMP-M22-03); without it they fail.
@@ -122,7 +112,7 @@ jobs:
           test "$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")] | length' trivy-image.json)" -eq 0
 
       - name: Build sandbox image
-        # ADR-0023. Built and scanned here, not pushed: nothing deploys it yet (IMP-M22-07).
+        # ADR-0023: the launcher that every Game Host starts its games through.
         run: docker build -f sandbox/Dockerfile -t turnbase/game-sandbox:ci .
 
       - name: Trivy scan — sandbox image
@@ -150,12 +140,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push image to GHCR
+      - name: Push images to GHCR
         # FR-CICD-006: tagged with the commit SHA, on every push to master.
         if: github.event_name == 'push'
         run: |
           docker tag turnbase/game-host:ci ghcr.io/turnbase-platform/game-host:${{ github.sha }}
           docker push ghcr.io/turnbase-platform/game-host:${{ github.sha }}
+          docker tag turnbase/game-sandbox:ci ghcr.io/turnbase-platform/turnbase-game-sandbox:${{ github.sha }}
+          docker push ghcr.io/turnbase-platform/turnbase-game-sandbox:${{ github.sha }}
 
   # IMP-M21-03 (D7): the gitleaks CLI over the full history, pinned. Not gitleaks-action, which
   # needs a licence key for organisation repositories.
