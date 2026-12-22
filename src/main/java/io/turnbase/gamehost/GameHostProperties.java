@@ -55,10 +55,14 @@ public record GameHostProperties(
     SANDBOX
   }
 
-  /** The launcher's Unix socket, and how long a sandbox may take until it has loaded its game. */
+  /**
+   * The launcher's Unix socket, how long a sandbox may take until it has loaded its game, and how
+   * many game calls may last longer than a second at one time.
+   */
   public record Sandbox(
       @DefaultValue("/run/turnbase-sandbox/launcher.sock") String socket,
-      @DefaultValue("10s") Duration startTimeout) {}
+      @DefaultValue("10s") Duration startTimeout,
+      @DefaultValue("8") int maxSlowCalls) {}
 
   public record Grpc(int port, DataSize maxMessageSize) {}
 

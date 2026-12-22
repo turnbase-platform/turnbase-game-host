@@ -3,6 +3,7 @@ package io.turnbase.gamehost.sandbox;
 import com.github.dockerjava.api.model.Bind;
 import com.github.dockerjava.api.model.Capability;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.turnbase.gamehost.runtime.CallLimits;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
@@ -144,13 +145,13 @@ public final class SandboxStack implements AutoCloseable {
     }
   }
 
-  public SandboxGameRuntime newRuntime(Duration callTimeout) {
+  public SandboxGameRuntime newRuntime(CallLimits limits) {
     return new SandboxGameRuntime(
         () ->
             SocketChannel.open(
                 new InetSocketAddress(relay.getHost(), relay.getMappedPort(RELAY_PORT))),
         Duration.ofSeconds(10),
-        callTimeout,
+        limits,
         Duration.ofMinutes(5),
         new SimpleMeterRegistry(),
         System::nanoTime);

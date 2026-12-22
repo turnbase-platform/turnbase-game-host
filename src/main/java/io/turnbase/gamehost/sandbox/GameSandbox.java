@@ -1,5 +1,6 @@
 package io.turnbase.gamehost.sandbox;
 
+import io.turnbase.gamehost.runtime.CallLimits;
 import io.turnbase.gamehost.runtime.CodeLoadFailedException;
 import io.turnbase.gamehost.runtime.GameBridge;
 import io.turnbase.gamehost.runtime.GameCallFailedException;
@@ -37,6 +38,8 @@ final class GameSandbox implements GameBridge, AutoCloseable {
     IDLE,
     HOST_STOPPED,
     TIMEOUT,
+    /** Slow while too many other calls were. */
+    SLOW_LIMIT,
     CRASHED,
     MALFORMED_REPLY
   }
@@ -45,7 +48,7 @@ final class GameSandbox implements GameBridge, AutoCloseable {
   private final DataInputStream in;
   private final DataOutputStream out;
   private final ScheduledExecutorService timer;
-  private final Duration callTimeout;
+  private final CallLimits limits;
   private final Consumer<Closed> onClose;
   private final AtomicReference<Closed> closed = new AtomicReference<>();
   private int nextId = 1;
@@ -53,13 +56,13 @@ final class GameSandbox implements GameBridge, AutoCloseable {
   GameSandbox(
       ByteChannel channel,
       ScheduledExecutorService timer,
-      Duration callTimeout,
+      CallLimits limits,
       Consumer<Closed> onClose) {
     this.channel = channel;
     this.in = new DataInputStream(new BufferedInputStream(Channels.newInputStream(channel)));
     this.out = new DataOutputStream(new BufferedOutputStream(Channels.newOutputStream(channel)));
     this.timer = timer;
-    this.callTimeout = callTimeout;
+    this.limits = limits;
     this.onClose = onClose;
   }
 
@@ -109,7 +112,7 @@ final class GameSandbox implements GameBridge, AutoCloseable {
     for (int i = 0; i < arguments.length; i++) {
       bytes[i] = arguments[i].getBytes(StandardCharsets.UTF_8);
     }
-    Reply reply = exchange(callTimeout, op, bytes);
+    Reply reply = exchangeWithGame(op, bytes);
     return switch (reply.status()) {
       case OK -> reply.text();
       case CODE_LOAD_ERROR -> {
@@ -127,6 +130,26 @@ final class GameSandbox implements GameBridge, AutoCloseable {
   private static GameCallFailedException handlerFailed(Reply reply) {
     return new GameCallFailedException(
         GameFailureKind.GAME_FAILURE_KIND_HANDLER_EXCEPTION, reply.text());
+  }
+
+  /** Game code runs, so the call is slow at the game's will and counts against the limit. */
+  private Reply exchangeWithGame(Op op, byte[]... arguments) {
+    try (CallLimits.Call call = limits.begin()) {
+      ScheduledFuture<?> slow =
+          timer.schedule(
+              () -> {
+                if (!call.mayGoOn()) {
+                  close(Closed.SLOW_LIMIT);
+                }
+              },
+              limits.slowAfter().toNanos(),
+              TimeUnit.NANOSECONDS);
+      try {
+        return exchange(limits.timeout(), op, arguments);
+      } finally {
+        slow.cancel(false);
+      }
+    }
   }
 
   private synchronized Reply exchange(Duration timeout, Op op, byte[]... arguments) {
@@ -149,7 +172,7 @@ final class GameSandbox implements GameBridge, AutoCloseable {
 
   private GameCallFailedException failure(IOException cause) {
     return switch (Objects.requireNonNull(closed.get())) {
-      case TIMEOUT ->
+      case TIMEOUT, SLOW_LIMIT ->
           new GameCallFailedException(
               GameFailureKind.GAME_FAILURE_KIND_TIMEOUT, "the game did not answer in time");
       case MALFORMED_REPLY ->

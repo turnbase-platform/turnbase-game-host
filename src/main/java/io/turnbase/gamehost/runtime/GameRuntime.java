@@ -2,6 +2,7 @@ package io.turnbase.gamehost.runtime;
 
 import io.turnbase.gamehost.espresso.ContextKey;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.Set;
 
 /** Executes games. Calls for one session are serialized by the dispatcher's session lock. */
@@ -34,6 +35,14 @@ public interface GameRuntime {
    * #dispose} still follows for one that has.
    */
   void abort(String sessionId);
+
+  /**
+   * What the dispatcher holds callers to that wait for a room whose game is still busy. Empty: they
+   * wait as long as it takes.
+   */
+  default Optional<CallLimits> callLimits() {
+    return Optional.empty();
+  }
 
   /** The game versions this host is currently serving, for {@code ReportContexts}. */
   Set<ContextKey> liveContextKeys();

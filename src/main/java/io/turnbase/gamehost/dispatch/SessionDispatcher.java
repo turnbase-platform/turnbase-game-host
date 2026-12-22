@@ -5,6 +5,7 @@ import static net.logstash.logback.argument.StructuredArguments.kv;
 import com.google.protobuf.ByteString;
 import io.grpc.Status;
 import io.turnbase.gamehost.espresso.ContextKey;
+import io.turnbase.gamehost.runtime.CallLimits;
 import io.turnbase.gamehost.runtime.CodeLoadFailedException;
 import io.turnbase.gamehost.runtime.GameBridge;
 import io.turnbase.gamehost.runtime.GameCallFailedException;
@@ -27,6 +28,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import org.graalvm.polyglot.PolyglotException;
@@ -77,6 +80,9 @@ public final class SessionDispatcher {
 
     /** Only read and written inside {@code locks.compute}. */
     int users;
+
+    /** One slow waiter per room, or a single room could take every place for slow calls. */
+    final AtomicBoolean slowWaiter = new AtomicBoolean();
   }
 
   public SessionDispatcher(
@@ -466,6 +472,8 @@ public final class SessionDispatcher {
   /**
    * Takes the session's lock, creating it on first use. Returns {@code null} only when {@code
    * block} is false and another thread holds it.
+   *
+   * @throws GameHostStatusException {@code ABORTED} if the room stayed busy for too long
    */
   private @Nullable SessionLock acquire(String sessionId, boolean block) {
     SessionLock session =
@@ -477,14 +485,47 @@ public final class SessionDispatcher {
               return lock;
             });
     if (block) {
-      session.lock.lock();
-      return session;
+      if (awaitLock(session)) {
+        return session;
+      }
+      forget(sessionId);
+      throw new GameHostStatusException(
+          Status.ABORTED.withDescription("the room is busy with an earlier call: " + sessionId));
     }
     if (session.lock.tryLock()) {
       return session;
     }
     forget(sessionId);
     return null;
+  }
+
+  /** A caller waiting for a slow game holds a thread too, so it is under the same limits. */
+  private boolean awaitLock(SessionLock session) {
+    CallLimits limits = runtime.callLimits().orElse(null);
+    if (limits == null) {
+      session.lock.lock();
+      return true;
+    }
+    try {
+      return session.lock.tryLock(limits.slowAfter().toNanos(), TimeUnit.NANOSECONDS)
+          || awaitSlowLock(session, limits);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  private static boolean awaitSlowLock(SessionLock session, CallLimits limits)
+      throws InterruptedException {
+    if (!session.slowWaiter.compareAndSet(false, true)) {
+      return false;
+    }
+    try (CallLimits.Call wait = limits.begin()) {
+      return wait.mayGoOn()
+          && session.lock.tryLock(limits.timeout().toNanos(), TimeUnit.NANOSECONDS);
+    } finally {
+      session.slowWaiter.set(false);
+    }
   }
 
   private void release(String sessionId, SessionLock held) {

@@ -7,6 +7,7 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import io.turnbase.gamehost.espresso.ContextKey;
+import io.turnbase.gamehost.runtime.CallLimits;
 import io.turnbase.gamehost.runtime.GameBridge;
 import io.turnbase.gamehost.runtime.GameCallFailedException;
 import io.turnbase.gamehost.runtime.GameRuntime;
@@ -18,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
@@ -42,7 +44,7 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
 
   private final SandboxConnector connector;
   private final Duration startTimeout;
-  private final Duration callTimeout;
+  private final CallLimits limits;
   private final Duration idleEviction;
   private final MeterRegistry meters;
   private final LongSupplier nanoTime;
@@ -55,13 +57,13 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
   SandboxGameRuntime(
       SandboxConnector connector,
       Duration startTimeout,
-      Duration callTimeout,
+      CallLimits limits,
       Duration idleEviction,
       MeterRegistry meters,
       LongSupplier nanoTime) {
     this.connector = connector;
     this.startTimeout = startTimeout;
-    this.callTimeout = callTimeout;
+    this.limits = limits;
     this.idleEviction = idleEviction;
     this.meters = meters;
     this.nanoTime = nanoTime;
@@ -71,6 +73,7 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
     executor.setRemoveOnCancelPolicy(true);
     this.timer = executor;
     Gauge.builder("turnbase.sandbox.live", sandboxes, Map::size).register(meters);
+    Gauge.builder("turnbase.sandbox.slow_calls", limits, CallLimits::slowCalls).register(meters);
     // From zero: Prometheus sees no increase in a counter that first appears at one, so the first
     // malformed reply after a start would raise no alert.
     for (Closed reason : Closed.values()) {
@@ -106,7 +109,7 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
       try {
         sandbox =
             new GameSandbox(
-                connector.open(), timer, callTimeout, reason -> closed(sessionId, key, reason));
+                connector.open(), timer, limits, reason -> closed(sessionId, key, reason));
       } catch (IOException e) {
         throw new GameRuntimeUnavailableException("the sandbox launcher is not reachable", e);
       }
@@ -140,7 +143,7 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
   private void closed(String sessionId, ContextKey key, Closed reason) {
     closedCounter(reason).increment();
     switch (reason) {
-      case TIMEOUT, CRASHED, MALFORMED_REPLY ->
+      case TIMEOUT, SLOW_LIMIT, CRASHED, MALFORMED_REPLY ->
           log.warn(
               "Sandbox destroyed {} {} {} {}",
               kv("reason", reason),
@@ -198,6 +201,11 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
     if (entry != null) {
       entry.sandbox().close(reason);
     }
+  }
+
+  @Override
+  public Optional<CallLimits> callLimits() {
+    return Optional.of(limits);
   }
 
   @Override

@@ -59,7 +59,7 @@ turnbase:
     grpc:
       port: ${TURNBASE_GAMEHOST_GRPC_PORT:9090}
       max-message-size: ${TURNBASE_GAMEHOST_GRPC_MAX_MESSAGE_SIZE:32MB}
-    handler-timeout: ${TURNBASE_GAMEHOST_HANDLER_TIMEOUT:30s}
+    handler-timeout: ${TURNBASE_GAMEHOST_HANDLER_TIMEOUT:5s}
     interrupt-escalation-grace: ${TURNBASE_GAMEHOST_INTERRUPT_ESCALATION_GRACE:5s}
     context-idle-eviction: ${TURNBASE_GAMEHOST_CONTEXT_IDLE_EVICTION:5m}
     memory-pressure-threshold: ${TURNBASE_GAMEHOST_MEMORY_PRESSURE_THRESHOLD:80%}
@@ -82,6 +82,7 @@ turnbase:
     sandbox:
       socket: ${TURNBASE_GAMEHOST_SANDBOX_SOCKET:/run/turnbase-sandbox/launcher.sock}
       start-timeout: ${TURNBASE_GAMEHOST_SANDBOX_START_TIMEOUT:10s}
+      max-slow-calls: ${TURNBASE_GAMEHOST_SANDBOX_MAX_SLOW_CALLS:8}
     # advertised-address (env TURNBASE_GAMEHOST_ADVERTISED_ADDRESS) is absent by default: a
     # `${VAR:}` placeholder would bind "" rather than null. Relaxed binding reads the variable anyway.
 

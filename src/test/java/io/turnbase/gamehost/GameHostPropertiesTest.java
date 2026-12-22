@@ -27,7 +27,7 @@ class GameHostPropertiesTest {
 
               assertThat(properties.grpc().port()).isEqualTo(9090);
               assertThat(properties.grpc().maxMessageSize()).isEqualTo(DataSize.ofMegabytes(32));
-              assertThat(properties.handlerTimeout()).isEqualTo(Duration.ofSeconds(30));
+              assertThat(properties.handlerTimeout()).isEqualTo(Duration.ofSeconds(5));
               assertThat(properties.interruptEscalationGrace()).isEqualTo(Duration.ofSeconds(5));
               assertThat(properties.contextIdleEviction()).isEqualTo(Duration.ofMinutes(5));
               assertThat(properties.memoryPressureThreshold()).isEqualTo("80%");

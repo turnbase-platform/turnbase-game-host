@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.turnbase.gamehost.espresso.ContextKey;
+import io.turnbase.gamehost.runtime.CallLimits;
 import io.turnbase.gamehost.runtime.CodeLoadFailedException;
 import io.turnbase.gamehost.runtime.GameBridge;
 import io.turnbase.gamehost.runtime.GameCallFailedException;
@@ -54,6 +55,7 @@ class SandboxGameRuntimeTest {
   private final AtomicInteger closedByHost = new AtomicInteger();
   private final AtomicLong nanos = new AtomicLong();
   private volatile Guest guest = SandboxGameRuntimeTest::echo;
+  private CallLimits limits = new CallLimits(Duration.ofMillis(300), Duration.ofMillis(100), 8);
   private Path jar;
   private Path socket;
   private ServerSocketChannel server;
@@ -75,11 +77,17 @@ class SandboxGameRuntimeTest {
     server.close();
   }
 
+  private void restartWith(CallLimits newLimits) {
+    runtime.close();
+    limits = newLimits;
+    runtime = newRuntime();
+  }
+
   private SandboxGameRuntime newRuntime() {
     return new SandboxGameRuntime(
         SandboxConnector.unixSocket(socket),
         Duration.ofSeconds(5),
-        Duration.ofMillis(300),
+        limits,
         IDLE,
         meters,
         nanos::get);
@@ -152,6 +160,27 @@ class SandboxGameRuntimeTest {
   void aGuestThatDoesNotAnswerIsDestroyedAtTheDeadline() {
     guest = (request, out, pipe) -> {};
     assertFailure(GameFailureKind.GAME_FAILURE_KIND_TIMEOUT, "TIMEOUT");
+  }
+
+  @Test
+  void aSlowGuestIsDestroyedEarlyWhenTooManyOthersAreSlow() {
+    restartWith(new CallLimits(Duration.ofSeconds(30), Duration.ofMillis(100), 1));
+    GameBridge first = runtime.bridge("first", KEY, jar);
+    GameBridge second = runtime.bridge("second", KEY, jar);
+    guest = (request, out, pipe) -> {};
+    CompletableFuture<String> slow =
+        CompletableFuture.supplyAsync(() -> first.processAction("first", "s", "p", "a"));
+    org.awaitility.Awaitility.await().until(() -> limits.slowCalls() == 1);
+
+    assertThatExceptionOfType(GameCallFailedException.class)
+        .isThrownBy(() -> second.processAction("second", "s", "p", "a"))
+        .satisfies(e -> assertThat(e.kind()).isEqualTo(GameFailureKind.GAME_FAILURE_KIND_TIMEOUT));
+
+    assertThat(closed("SLOW_LIMIT")).isEqualTo(1);
+    assertThat(slow).isNotDone();
+    runtime.abort("first");
+    assertThatThrownBy(slow::join).hasCauseInstanceOf(GameCallFailedException.class);
+    assertThat(limits.slowCalls()).isZero();
   }
 
   @Test

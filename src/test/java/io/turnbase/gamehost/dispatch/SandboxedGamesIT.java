@@ -7,6 +7,7 @@ import com.google.protobuf.ByteString;
 import io.turnbase.gamehost.bridge.fixture.CountState;
 import io.turnbase.gamehost.bridge.fixture.CountingGame;
 import io.turnbase.gamehost.espresso.ContextKey;
+import io.turnbase.gamehost.runtime.CallLimits;
 import io.turnbase.gamehost.sandbox.SandboxGameRuntime;
 import io.turnbase.gamehost.sandbox.SandboxStack;
 import io.turnbase.gamehost.sandbox.TestJars;
@@ -18,16 +19,24 @@ import io.turnbase.grpc.gamehost.v1.PlayerRef;
 import io.turnbase.grpc.gamehost.v1.ProcessInputRequest;
 import io.turnbase.grpc.gamehost.v1.ProcessResult;
 import io.turnbase.grpc.gamehost.v1.ProcessStatus;
+import io.turnbase.grpc.gamehost.v1.ResyncRequest;
+import io.turnbase.grpc.gamehost.v1.ResyncResponse;
 import io.turnbase.grpc.gamehost.v1.Team;
 import io.turnbase.grpc.gamehost.v1.TerminateSessionRequest;
+import io.turnbase.grpc.gamehost.v1.ViewerRole;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -55,6 +64,8 @@ class SandboxedGamesIT {
 
   private static final Duration CALL_TIMEOUT = Duration.ofSeconds(3);
 
+  private static final CallLimits LIMITS = new CallLimits(CALL_TIMEOUT, Duration.ofSeconds(1), 2);
+
   @Container
   private static final GenericContainer<?> REDIS =
       new GenericContainer<>(DockerImageName.parse("redis:7-alpine")).withExposedPorts(6379);
@@ -73,7 +84,7 @@ class SandboxedGamesIT {
     Files.write(jars.resolve("counting.jar"), TestJars.of(CountingGame.class, CountState.class));
     Files.write(jars.resolve("hostile.jar"), TestJars.of(HostileGame.class));
     stack = new SandboxStack(2);
-    runtime = stack.newRuntime(CALL_TIMEOUT);
+    runtime = stack.newRuntime(LIMITS);
     dispatcher = newDispatcher(runtime, (gameId, version) -> jars.resolve(gameId + ".jar"));
   }
 
@@ -209,6 +220,77 @@ class SandboxedGamesIT {
     assertThat(result.getFailure().getKind())
         .isEqualTo(GameFailureKind.GAME_FAILURE_KIND_CONTEXT_CRASH);
     assertThat(runtime.holds(hostile)).isFalse();
+  }
+
+  /** Five rooms hang; only two calls may be slow. */
+  @Test
+  void moreHangingRoomsThanMayBeSlowDoNotDelayAnHonestOne() {
+    List<String> rooms = Stream.generate(() -> UUID.randomUUID().toString()).limit(5).toList();
+    for (String room : rooms) {
+      create(room, "hostile", HostileGame.class);
+    }
+    try (ExecutorService callers = Executors.newCachedThreadPool()) {
+      long start = System.nanoTime();
+      List<Future<ProcessResult>> hanging =
+          rooms.stream()
+              .map(
+                  room ->
+                      callers.submit(() -> act(room, 1, "{\"name\":\"hang\",\"argument\":\"\"}")))
+              .toList();
+      Awaitility.await().until(() -> LIMITS.slowCalls() == 2);
+      // Between the second after which a call is slow and the timeout, only the two may be left.
+      Awaitility.await()
+          .atMost(Duration.ofSeconds(1))
+          .until(() -> hanging.stream().filter(call -> !call.isDone()).count() == 2);
+      assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(CALL_TIMEOUT);
+
+      long move = System.nanoTime();
+      neighbourPlays();
+      assertThat(Duration.ofNanos(System.nanoTime() - move)).isLessThan(Duration.ofSeconds(1));
+
+      assertThat(hanging)
+          .allSatisfy(
+              call ->
+                  assertThat(call.get(5, TimeUnit.SECONDS).getFailure().getKind())
+                      .isEqualTo(GameFailureKind.GAME_FAILURE_KIND_TIMEOUT));
+    }
+    assertThat(LIMITS.slowCalls()).isZero();
+    rooms.forEach(
+        room ->
+            dispatcher.terminateSession(
+                TerminateSessionRequest.newBuilder().setSessionId(room).build()));
+  }
+
+  /** Every waiting caller holds a thread of the host as well. */
+  @Test
+  void callersOfAHangingRoomDoNotPileUp() {
+    try (ExecutorService callers = Executors.newCachedThreadPool()) {
+      Future<ProcessResult> hanging = callers.submit(() -> attack(1, "hang", ""));
+      Awaitility.await().until(() -> LIMITS.slowCalls() == 1);
+
+      List<Future<ResyncResponse>> viewers =
+          Stream.generate(() -> callers.submit(() -> resync(hostile))).limit(10).toList();
+      Awaitility.await()
+          .atMost(Duration.ofMillis(1700))
+          .until(() -> viewers.stream().filter(Future::isDone).count() == 9);
+
+      assertThat(hanging).isNotDone();
+      assertThat(viewers.stream().filter(Future::isDone))
+          .allSatisfy(
+              viewer ->
+                  assertThatThrownBy(viewer::get)
+                      .hasCauseInstanceOf(GameHostStatusException.class)
+                      .hasMessageContaining("busy"));
+      neighbourPlays();
+    }
+  }
+
+  private static ResyncResponse resync(String room) {
+    return dispatcher.resync(
+        ResyncRequest.newBuilder()
+            .setSessionId(room)
+            .setRole(ViewerRole.VIEWER_ROLE_SPECTATOR)
+            .build());
   }
 
   /** The room closes before its sandbox exists, so the terminate itself has nothing to stop. */
