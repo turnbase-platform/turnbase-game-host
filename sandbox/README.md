@@ -1,7 +1,20 @@
 # Game sandbox image
 
+One gVisor sandbox per room for every game, whoever wrote it
+([ADR-0023](https://github.com/turnbase-platform/turnbase/blob/master/docs/decisions/0023-every-game-in-its-own-gvisor-sandbox.md)).
+x86-64 only: the pinned gVisor archive and the system call filter are both for that architecture.
+
 `Dockerfile` builds the launcher and, inside it, the root file system every game runs on.
 `sandbox.json` is the OCI specification of one sandbox; `@ID@` is replaced per sandbox.
+
+```bash
+./mvnw package
+docker build -f sandbox/Dockerfile -t turnbase/game-sandbox:dev .
+```
+
+How the launcher container must be started, and which privileges it needs for that, is in
+`turnbase-platform/deploy/compose/docker-compose.sandbox.yml`. It has no network and shares one Unix
+socket with the Game Host.
 
 ## The system call filter in `sandbox.json`
 

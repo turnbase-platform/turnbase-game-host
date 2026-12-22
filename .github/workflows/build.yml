@@ -117,6 +117,27 @@ jobs:
             | "CRITICAL \(.VulnerabilityID) \(.PkgName)@\(.InstalledVersion) (\($t))"' trivy-image.json
           test "$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")] | length' trivy-image.json)" -eq 0
 
+      - name: Build sandbox image
+        # ADR-0023. Built and scanned here, not pushed: nothing deploys it yet (IMP-M22-05).
+        run: docker build -f sandbox/Dockerfile -t turnbase/game-sandbox:ci .
+
+      - name: Trivy scan — sandbox image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: turnbase/game-sandbox:ci
+          severity: "LOW,MEDIUM,HIGH,CRITICAL"
+          format: json
+          output: trivy-sandbox.json
+          exit-code: "0"
+
+      - name: Trivy report and gate — sandbox image
+        run: |
+          jq -r '[.Results[]? | .Target as $t | .Vulnerabilities[]? | {s: .Severity, t: $t, id: .VulnerabilityID, p: .PkgName, v: .InstalledVersion}]
+            | group_by(.s) | map("\(.[0].s): \(length)") | .[]' trivy-sandbox.json | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '.Results[]? | .Target as $t | .Vulnerabilities[]? | select(.Severity=="CRITICAL")
+            | "CRITICAL \(.VulnerabilityID) \(.PkgName)@\(.InstalledVersion) (\($t))"' trivy-sandbox.json
+          test "$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")] | length' trivy-sandbox.json)" -eq 0
+
       - name: Log in to GHCR
         if: github.event_name == 'push'
         uses: docker/login-action@v3

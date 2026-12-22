@@ -2,8 +2,9 @@
 
 > Part of [TurnBase](https://github.com/turnbase-platform/turnbase), a platform for turn-based multiplayer games — this is the sandboxed Game Host. Start at the [umbrella README](https://github.com/turnbase-platform/turnbase#readme).
 
-The Game Host — Spring Boot 4.1 (Jackson 3 host-side), GraalVM CE for JDK 21, Espresso guest contexts, gRPC to the Platform Monolith. Ships
-as the Docker image `turnbase/game-host`.
+The Game Host — Spring Boot 4.1 (Jackson 3 host-side), GraalVM CE for JDK 21, gRPC to the Platform Monolith. Ships
+as the Docker image `turnbase/game-host`. `sandbox/` builds a second image, `turnbase/game-sandbox`: the launcher that
+runs each room's game in a gVisor sandbox of its own.
 
 ## Build
 
@@ -37,18 +38,33 @@ service, not a feature-partitioned monolith (CLAUDE.md).
 ```
 grpc/           the GameHostService server (port 9090)
 registration/   the GameHostRegistryService client (Register/Heartbeat/ReportContexts/Deregister)
+runtime/        what executes a game, as the rest of the service sees it
+sandbox/        runs games in gVisor sandboxes: the Game Host's side
+launcher/       the separate process that creates those sandboxes
 espresso/       guest context creation on GraalVM CE for JDK 21
 ```
 
-## Isolation depends on the container
+The whole map is in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+
+## Two runtimes, one of them a security boundary
+
+[ADR-0023](https://github.com/turnbase-platform/turnbase/blob/master/docs/decisions/0023-every-game-in-its-own-gvisor-sandbox.md)
+treats every game as untrusted. `turnbase.gamehost.runtime` (`TURNBASE_GAMEHOST_RUNTIME`) chooses what runs it:
+
+| Value | What it does | State |
+|---|---|---|
+| `sandbox` | One gVisor sandbox per room: no network, no credentials, no writable disk, hard limits | The decided runtime. Needs the launcher container (`sandbox/README.md`); without it no game starts |
+| `espresso` | Shared Espresso contexts inside this JVM | Still the default, until `sandbox` has passed the same tests in the deployed environment. For official games only |
+
+### What Espresso does not isolate
 
 The Espresso context isolates game-version heaps, contains `System.exit` and stops runaway
 handlers (`Context.interrupt`). It does **not** block filesystem or network access or cap memory
 on GraalVM CE — the guest JDK's native `java.io`/`java.net` run straight against the host OS. Those
 three guarantees (FR-CTX-004/005/007) come from the **container**: read-only rootfs, egress
-`NetworkPolicy`, cgroup memory limit, and gVisor in production. They are not provisioned by the
-Compose stack or the Helm chart yet, and the Game Host is safe only because it hosts trusted
-official games. Full table: [`game-host-internals.md` §4.3](https://github.com/turnbase-platform/turnbase/blob/master/docs/specs/game-host/game-host-internals.md);
+`NetworkPolicy`, cgroup memory limit. They are not provisioned by the Compose stack or the Helm
+chart, so this runtime is safe only for games the platform's own team wrote. That is why ADR-0023
+replaces it. Full table: [`game-host-internals.md` §4.3](https://github.com/turnbase-platform/turnbase/blob/master/docs/specs/game-host/game-host-internals.md);
 evidence: [`espresso-spike-results.md`](https://github.com/turnbase-platform/turnbase/blob/master/docs/reviews/2026-07-02-mvp-readiness/espresso-spike-results.md).
 
 ## Run it

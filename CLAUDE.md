@@ -1,7 +1,7 @@
 # turnbase-game-host — CLAUDE.md
 
-The Game Host (Spring Boot 4.1, ADR-0016). Runs game backends in an Espresso guest context and speaks gRPC to the Platform
-Monolith. Docker image `turnbase/game-host`.
+The Game Host (Spring Boot 4.1, ADR-0016). Runs game backends and speaks gRPC to the Platform Monolith. Docker image
+`turnbase/game-host`, plus `turnbase/game-sandbox` (the launcher, built from `sandbox/`).
 
 **This file is additive** — the corpus, registry, conventions and session workflow live in the parent
 repository:
@@ -10,7 +10,7 @@ repository:
 |---|---|
 | Registry | `../docs/implementation/registry.md` — `IMP-M0-04`, `IMP-M3-02…04`, `IMP-M3-09` |
 | Conventions | `../docs/implementation/conventions.md` — **normative** |
-| Design | `../docs/specs/game-host/game-host-internals.md`, `../docs/decisions/0005-game-sandbox-espresso-spike.md` |
+| Design | `../docs/specs/game-host/game-host-internals.md`, `../docs/decisions/0023-every-game-in-its-own-gvisor-sandbox.md` |
 
 ## The Java version thing, stated once
 
@@ -34,9 +34,18 @@ Host is one bounded thing.
 
 ## The trust boundary is the whole point of this service
 
+- **Every game is untrusted, official ones included** ([ADR-0023](../docs/decisions/0023-every-game-in-its-own-gvisor-sandbox.md)).
+  `turnbase.gamehost.runtime=sandbox` runs one gVisor sandbox per room. `espresso` is still the default until
+  `IMP-M22-07`; it is **not** a security boundary. Add nothing that only works under Espresso.
+- **Every byte from a sandbox is written by an attacker.** `SandboxWire.readReply` and `EnvelopeCodec` are the
+  places that check it: bound the size before allocating, and turn anything malformed into a game failure,
+  never an exception. Nothing inside `bridge` is a control: the game shares that JVM.
+- **Fail closed.** No launcher means no game (`UNAVAILABLE`). Never fall back to Espresso.
+- **`launcher` stays small and dependency-free.** It is the only privileged code: it gets no network, no
+  credentials, and no library beyond the JDK.
 - **The platform cannot read game state, and neither can this service interpret it.** State crosses
   the boundary as an opaque payload. Anything that looks like inspecting it is a defect.
-- **`espresso-spike-results.md` is normative, not history.** It disproved the assumption that the
+- **`espresso-spike-results.md` is normative for the Espresso runtime.** It disproved the assumption that the
   guest context blocks filesystem and network calls. What actually enforces isolation is the
   **container**, not the context — and Docker Compose enforces neither, so "it ran locally" is not
   "it is allowed".

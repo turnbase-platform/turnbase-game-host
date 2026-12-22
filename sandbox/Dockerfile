@@ -20,7 +20,7 @@ RUN mkdir -p /rootfs/proc /rootfs/tmp && cp -a /jre /app /rootfs/ && \
       while read -r lib; do mkdir -p "/rootfs$(dirname "$lib")" && cp -L "$lib" "/rootfs$lib"; done && \
     chmod -R a+rX,a-w /rootfs
 
-FROM debian:12-slim
+FROM debian:13-slim
 RUN apt-get update -qq && apt-get install -yqq --no-install-recommends zstd && \
     rm -rf /var/lib/apt/lists/*
 # gVisor, pinned by content. runsc needs the files that ship next to it.
