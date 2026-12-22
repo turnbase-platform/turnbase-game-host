@@ -52,6 +52,10 @@ jobs:
           cache: maven
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Load the launcher's AppArmor profile
+        # The sandbox tests start the launcher under it (IMP-M22-03); without it they fail.
+        run: sudo apparmor_parser -r sandbox/apparmor
+
       - name: Verify
         # Spotless runs at validate, Error Prone and NullAway during compile, JaCoCo's
         # merged check at verify. -Pintegration runs the Testcontainers-backed *IT suite (a
@@ -118,7 +122,7 @@ jobs:
           test "$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")] | length' trivy-image.json)" -eq 0
 
       - name: Build sandbox image
-        # ADR-0023. Built and scanned here, not pushed: nothing deploys it yet (IMP-M22-05).
+        # ADR-0023. Built and scanned here, not pushed: nothing deploys it yet (IMP-M22-07).
         run: docker build -f sandbox/Dockerfile -t turnbase/game-sandbox:ci .
 
       - name: Trivy scan — sandbox image

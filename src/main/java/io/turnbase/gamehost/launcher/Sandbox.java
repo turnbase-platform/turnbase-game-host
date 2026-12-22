@@ -13,6 +13,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** One gVisor sandbox. Its standard input and output are the only way in or out. */
 final class Sandbox {
 
+  static final Path RUNSC_STATE = Path.of("/run/runsc");
+  static final String ID_PATTERN = "s[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+  static final int ID_LENGTH = 37;
+
   /**
    * No network and no sockets shared with the host; the root file system is served read-only by a
    * separate process rather than through descriptors held by the sandbox itself.
@@ -20,7 +24,7 @@ final class Sandbox {
   private static final List<String> RUNSC =
       List.of(
           "/usr/local/bin/runsc",
-          "--root=/run/runsc",
+          "--root=" + RUNSC_STATE,
           "--platform=systrap",
           "--network=none",
           "--host-uds=none",

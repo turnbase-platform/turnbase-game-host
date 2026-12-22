@@ -2,8 +2,9 @@
 # the repository root after `./mvnw package`:
 #   docker build -f sandbox/Dockerfile -t turnbase/game-sandbox:dev .
 #
-# Two unrelated runtimes live here: /opt/launcher runs the launcher on the container's own system,
-# /rootfs is what a game sees. /rootfs has no shell, no package manager and no tools.
+# The image starts from nothing: no distribution, no shell, no package manager and no tools, neither
+# for the launcher nor for a game. /rootfs is what a game sees, read-only; the launcher runs on the
+# same Java files.
 FROM eclipse-temurin:21-jdk AS build
 RUN jlink --add-modules java.base,java.logging,java.management \
       --strip-debug --no-header-files --no-man-pages --generate-cds-archive --output /jre
@@ -20,17 +21,25 @@ RUN mkdir -p /rootfs/proc /rootfs/tmp && cp -a /jre /app /rootfs/ && \
       while read -r lib; do mkdir -p "/rootfs$(dirname "$lib")" && cp -L "$lib" "/rootfs$lib"; done && \
     chmod -R a+rX,a-w /rootfs
 
-FROM debian:13-slim
-RUN apt-get update -qq && apt-get install -yqq --no-install-recommends zstd && \
-    rm -rf /var/lib/apt/lists/*
-# gVisor, pinned by content. runsc needs the files that ship next to it.
+# The launcher's own root: the same shared libraries, and the socket's directory. Its group is the Game
+# Host's: the socket is readable and writable by it and by nobody else.
+RUN mkdir -p /launcher/tmp && cd /rootfs && cp -a $(ls | grep -vxE 'app|jre|proc|tmp') /launcher/ && \
+    install -d -g 999 -m 2750 /launcher/run/turnbase-sandbox
+
+# gVisor, pinned by content. Of what the archive holds, only what starting a sandbox runs: not the
+# containerd shim, the metrics server, or the checkpoint and network helpers.
+FROM debian:13-slim AS gvisor
+RUN apt-get update -qq && apt-get install -yqq --no-install-recommends zstd
 ADD --checksum=sha256:4d4a82bee49a3ace8e6828f33a91e5415eeac0e46f43ad1cece21d86fc49f997 \
     https://storage.googleapis.com/gvisor/releases/release/20261214.0/x86_64/gvisor.tar.zstd /tmp/gvisor.tar.zstd
-RUN tar --zstd -xf /tmp/gvisor.tar.zstd -C /usr/local/bin && rm /tmp/gvisor.tar.zstd
+RUN mkdir /gvisor && tar --zstd -xf /tmp/gvisor.tar.zstd -C /gvisor && cd /gvisor && \
+    rm containerd-shim-runsc-v1 gvisor-bin/checkpointgofer gvisor-bin/runsc-metric-server \
+       gvisor-bin/runsc-netgofer
+
+FROM scratch
+COPY --from=build /launcher /
 COPY --from=build /rootfs /rootfs
-COPY --from=build /jre /opt/launcher/jre
+COPY --from=gvisor /gvisor /usr/local/bin
 COPY target/classes/io/turnbase/gamehost/launcher /opt/launcher/classes/io/turnbase/gamehost/launcher
 COPY sandbox/sandbox.json /etc/turnbase/sandbox.json
-# The Game Host's group: the socket is readable and writable by it and by nobody else.
-RUN groupadd --gid 999 turnbase && install -d -g 999 -m 2750 /run/turnbase-sandbox
-ENTRYPOINT ["/opt/launcher/jre/bin/java", "-XX:+UseSerialGC", "-Xmx64m", "-cp", "/opt/launcher/classes", "io.turnbase.gamehost.launcher.SandboxLauncher"]
+ENTRYPOINT ["/rootfs/jre/bin/java", "-XX:+UseSerialGC", "-Xmx64m", "-cp", "/opt/launcher/classes", "io.turnbase.gamehost.launcher.SandboxLauncher"]

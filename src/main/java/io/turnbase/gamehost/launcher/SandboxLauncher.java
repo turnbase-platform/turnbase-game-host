@@ -25,8 +25,8 @@ import org.jspecify.annotations.Nullable;
  */
 public final class SandboxLauncher {
 
-  private static final Path CGROUP = Path.of("/sys/fs/cgroup");
-  private static final Path BUNDLES = Path.of("/run/bundles");
+  static final Path CGROUP = Path.of("/sys/fs/cgroup");
+  static final Path BUNDLES = Path.of("/run/bundles");
   private static final Path SPEC = Path.of("/etc/turnbase/sandbox.json");
 
   private final String specTemplate;
@@ -42,7 +42,7 @@ public final class SandboxLauncher {
   }
 
   public static void main(String[] args) throws IOException {
-    Path socket = Path.of(setting("SANDBOX_SOCKET", "/run/turnbase-sandbox/launcher.sock"));
+    Path socket = socket();
     int poolSize = Integer.parseInt(setting("SANDBOX_POOL_SIZE", "2"));
     int maxSandboxes = Integer.parseInt(setting("SANDBOX_MAX", "16"));
 
@@ -50,6 +50,10 @@ public final class SandboxLauncher {
     SandboxLauncher launcher = new SandboxLauncher(Files.readString(SPEC), poolSize, maxSandboxes);
     Thread.ofPlatform().name("pool").daemon().start(launcher::keepPoolFull);
     launcher.serve(socket);
+  }
+
+  static Path socket() {
+    return Path.of(setting("SANDBOX_SOCKET", "/run/turnbase-sandbox/launcher.sock"));
   }
 
   private static String setting(String name, String fallback) {
