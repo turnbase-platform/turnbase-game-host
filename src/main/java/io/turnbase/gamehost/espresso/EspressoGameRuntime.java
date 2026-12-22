@@ -45,6 +45,10 @@ public final class EspressoGameRuntime implements GameRuntime {
     contextManager.find(key).ifPresent(context -> context.bridgeClient().disposeSession(sessionId));
   }
 
+  /** Nothing to do: the context is shared by the version's rooms, so a call cannot be cut off. */
+  @Override
+  public void abort(String sessionId) {}
+
   @Override
   public Set<ContextKey> liveContextKeys() {
     return contextManager.liveContextKeys();

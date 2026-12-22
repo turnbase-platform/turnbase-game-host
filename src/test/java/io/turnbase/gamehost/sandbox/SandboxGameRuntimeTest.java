@@ -2,6 +2,7 @@ package io.turnbase.gamehost.sandbox;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.turnbase.gamehost.espresso.ContextKey;
@@ -9,6 +10,7 @@ import io.turnbase.gamehost.runtime.CodeLoadFailedException;
 import io.turnbase.gamehost.runtime.GameBridge;
 import io.turnbase.gamehost.runtime.GameCallFailedException;
 import io.turnbase.gamehost.runtime.GameRuntimeUnavailableException;
+import io.turnbase.gamehost.sandbox.GameSandbox.Closed;
 import io.turnbase.gamehost.wire.SandboxWire;
 import io.turnbase.gamehost.wire.SandboxWire.Op;
 import io.turnbase.gamehost.wire.SandboxWire.Request;
@@ -25,6 +27,9 @@ import java.nio.channels.SocketChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
@@ -118,6 +123,29 @@ class SandboxGameRuntimeTest {
     assertThat(runtime.activeSessionCount()).isZero();
     assertThat(closed("ROOM_ENDED")).isEqualTo(1);
     awaitClosedByHost(1);
+  }
+
+  @Test
+  void abortingARoomEndsTheCallInProgressAndAnUnknownRoomIsIgnored() throws Exception {
+    CountDownLatch asked = new CountDownLatch(1);
+    GameBridge bridge = runtime.bridge("r", KEY, jar);
+    guest = (request, out, pipe) -> asked.countDown();
+    CompletableFuture<Void> call =
+        CompletableFuture.runAsync(() -> bridge.resync("r", "{}", "null", "PLAYER"));
+    assertThat(asked.await(5, TimeUnit.SECONDS)).isTrue();
+
+    runtime.abort("another");
+    runtime.abort("r");
+
+    assertThatThrownBy(call::join).hasCauseInstanceOf(GameCallFailedException.class);
+    assertThat(runtime.holds("r")).isFalse();
+    assertThat(closed("ROOM_ENDED")).isEqualTo(1);
+    assertThat(closed("TIMEOUT")).isZero();
+  }
+
+  @Test
+  void everyReasonIsCountedFromZeroSoTheFirstOneIsAnIncrease() {
+    assertThat(meters.get("turnbase.sandbox.closed").counters()).hasSize(Closed.values().length);
   }
 
   @Test

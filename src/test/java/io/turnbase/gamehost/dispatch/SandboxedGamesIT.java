@@ -1,6 +1,7 @@
 package io.turnbase.gamehost.dispatch;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.google.protobuf.ByteString;
 import io.turnbase.gamehost.bridge.fixture.CountState;
@@ -24,6 +25,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -70,20 +74,18 @@ class SandboxedGamesIT {
     Files.write(jars.resolve("hostile.jar"), TestJars.of(HostileGame.class));
     stack = new SandboxStack(2);
     runtime = stack.newRuntime(CALL_TIMEOUT);
-    dispatcher = newDispatcher(runtime);
+    dispatcher = newDispatcher(runtime, (gameId, version) -> jars.resolve(gameId + ".jar"));
   }
 
-  private static SessionDispatcher newDispatcher(SandboxGameRuntime runtime) {
+  private static SessionDispatcher newDispatcher(
+      SandboxGameRuntime runtime, GameArtifactResolver artifacts) {
     LettuceConnectionFactory redis =
         new LettuceConnectionFactory(
             new RedisStandaloneConfiguration(REDIS.getHost(), REDIS.getMappedPort(6379)));
     redis.afterPropertiesSet();
     StringRedisTemplate template = new StringRedisTemplate(redis);
     template.afterPropertiesSet();
-    return new SessionDispatcher(
-        runtime,
-        (gameId, version) -> jars.resolve(gameId + ".jar"),
-        new SessionRecordStore(template));
+    return new SessionDispatcher(runtime, artifacts, new SessionRecordStore(template));
   }
 
   @AfterAll
@@ -192,6 +194,46 @@ class SandboxedGamesIT {
     assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(CALL_TIMEOUT.plusSeconds(3));
   }
 
+  /** Otherwise abandoned rooms would fill the host's sandbox slots until each call timed out. */
+  @Test
+  void closingARoomEndsItsHungGameAtOnce() throws Exception {
+    CompletableFuture<ProcessResult> hung =
+        CompletableFuture.supplyAsync(() -> attack(1, "hang", ""));
+    assertThatThrownBy(() -> hung.get(500, TimeUnit.MILLISECONDS))
+        .isInstanceOf(TimeoutException.class);
+
+    dispatcher.terminateSession(TerminateSessionRequest.newBuilder().setSessionId(hostile).build());
+
+    // Well before the call's own deadline, which is still more than two seconds away.
+    ProcessResult result = hung.get(1, TimeUnit.SECONDS);
+    assertThat(result.getFailure().getKind())
+        .isEqualTo(GameFailureKind.GAME_FAILURE_KIND_CONTEXT_CRASH);
+    assertThat(runtime.holds(hostile)).isFalse();
+  }
+
+  /** The room closes before its sandbox exists, so the terminate itself has nothing to stop. */
+  @Test
+  void aRoomClosedWhileItsGameStartsLeavesNoSandbox() {
+    String room = UUID.randomUUID().toString();
+    CompletableFuture<SessionDispatcher> starting = new CompletableFuture<>();
+    starting.complete(
+        newDispatcher(
+            runtime,
+            (gameId, version) -> {
+              starting
+                  .join()
+                  .terminateSession(
+                      TerminateSessionRequest.newBuilder().setSessionId(room).build());
+              return jars.resolve(gameId + ".jar");
+            }));
+
+    ProcessResult result = create(starting.join(), room, "counting", CountingGame.class);
+
+    assertThat(result.getFailure().getKind())
+        .isEqualTo(GameFailureKind.GAME_FAILURE_KIND_CONTEXT_CRASH);
+    assertThat(runtime.holds(room)).isFalse();
+  }
+
   @Test
   void aForgedReplyGainsNothing() {
     ProcessResult garbage = attack(1, "forged-reply", "{\"status\":\"OK\"}");
@@ -256,6 +298,11 @@ class SandboxedGamesIT {
   }
 
   private static ProcessResult create(String room, String gameId, Class<?> entryPoint) {
+    return create(dispatcher, room, gameId, entryPoint);
+  }
+
+  private static ProcessResult create(
+      SessionDispatcher dispatcher, String room, String gameId, Class<?> entryPoint) {
     PlayerRef player = player();
     return dispatcher.createSession(
         CreateSessionRequest.newBuilder()

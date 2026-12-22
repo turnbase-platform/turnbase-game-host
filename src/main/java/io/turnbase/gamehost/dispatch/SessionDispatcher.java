@@ -280,6 +280,7 @@ public final class SessionDispatcher {
   public TerminateSessionResponse terminateSession(TerminateSessionRequest request) {
     String sessionId = request.getSessionId();
     terminated.add(sessionId);
+    runtime.abort(sessionId);
     recordStore.delete(sessionId);
     releaseLocally(sessionId);
     log.info("Session terminated {}", kv("sessionId", sessionId));
@@ -289,7 +290,12 @@ public final class SessionDispatcher {
   private GameBridge resolve(String sessionId, ContextKey key) {
     Path artifactPath = artifactResolver.resolve(key.gameId(), key.version());
     try {
-      return runtime.bridge(sessionId, key, artifactPath);
+      GameBridge bridge = runtime.bridge(sessionId, key, artifactPath);
+      if (terminated.contains(sessionId)) {
+        // Terminated while the game was starting, too early for that abort to find it.
+        runtime.abort(sessionId);
+      }
+      return bridge;
     } catch (GameRuntimeUnavailableException e) {
       throw new GameHostStatusException(
           Status.UNAVAILABLE.withDescription(e.getMessage()).withCause(e));

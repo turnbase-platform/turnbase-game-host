@@ -28,6 +28,13 @@ public interface GameRuntime {
   /** Drops the session's game instance. Safe to call for a session that has none. */
   void dispose(String sessionId, ContextKey key);
 
+  /**
+   * The session is over: stops a call in progress, if this runtime can, so a game that hangs does
+   * not outlive its room. Never blocks and is safe for a session that has no game instance; {@link
+   * #dispose} still follows for one that has.
+   */
+  void abort(String sessionId);
+
   /** The game versions this host is currently serving, for {@code ReportContexts}. */
   Set<ContextKey> liveContextKeys();
 

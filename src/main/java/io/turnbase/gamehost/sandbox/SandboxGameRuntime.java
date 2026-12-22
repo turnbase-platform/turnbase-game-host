@@ -2,6 +2,7 @@ package io.turnbase.gamehost.sandbox;
 
 import static net.logstash.logback.argument.StructuredArguments.kv;
 
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -70,6 +71,15 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
     executor.setRemoveOnCancelPolicy(true);
     this.timer = executor;
     Gauge.builder("turnbase.sandbox.live", sandboxes, Map::size).register(meters);
+    // From zero: Prometheus sees no increase in a counter that first appears at one, so the first
+    // malformed reply after a start would raise no alert.
+    for (Closed reason : Closed.values()) {
+      closedCounter(reason);
+    }
+  }
+
+  private Counter closedCounter(Closed reason) {
+    return meters.counter("turnbase.sandbox.closed", "reason", reason.name());
   }
 
   @Override
@@ -128,7 +138,7 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
   }
 
   private void closed(String sessionId, ContextKey key, Closed reason) {
-    meters.counter("turnbase.sandbox.closed", "reason", reason.name()).increment();
+    closedCounter(reason).increment();
     switch (reason) {
       case TIMEOUT, CRASHED, MALFORMED_REPLY ->
           log.warn(
@@ -160,6 +170,11 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
   @Override
   public void dispose(String sessionId, ContextKey key) {
     drop(sandboxes.remove(sessionId), Closed.ROOM_ENDED);
+  }
+
+  @Override
+  public void abort(String sessionId) {
+    drop(sandboxes.get(sessionId), Closed.ROOM_ENDED);
   }
 
   /** Closes the sandboxes of rooms without input for {@code idleEviction}. */
