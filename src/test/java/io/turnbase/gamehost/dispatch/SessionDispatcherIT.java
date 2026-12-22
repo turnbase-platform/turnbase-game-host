@@ -19,6 +19,7 @@ import io.turnbase.grpc.gamehost.v1.Team;
 import io.turnbase.grpc.gamehost.v1.TerminateSessionRequest;
 import io.turnbase.grpc.gamehost.v1.TerminateSessionResponse;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -189,6 +190,27 @@ class SessionDispatcherIT {
     // by:3 applied twice (sequences 1 and 2, not the sequence-1 replay) -> count reaches 6, not 10:
     // still a SEND_TO_PLAYER effect rather than the GAME_OVER the fixture emits at count >= 10.
     assertThat(secondApply.getEffectsList()).anyMatch(e -> e.hasSendToPlayer());
+  }
+
+  /** An input that a later one overtook was not applied, and must not be answered as if it was. */
+  @Test
+  void aSequenceThatWasOvertakenIsRefusedNotReplayedEvenByAnotherHost() {
+    String sessionId = UUID.randomUUID().toString();
+    SessionDispatcher first = newDispatcher();
+    first.createSession(createRequest(sessionId));
+    first.processInput(actionRequest(sessionId, 2, 3));
+    first.processInput(actionRequest(sessionId, 3, 3));
+
+    for (SessionDispatcher host : List.of(first, newDispatcher())) {
+      assertThatThrownBy(() -> host.processInput(actionRequest(sessionId, 1, 3)))
+          .isInstanceOf(GameHostStatusException.class)
+          .extracting(e -> ((GameHostStatusException) e).status().getCode())
+          .isEqualTo(Status.Code.OUT_OF_RANGE);
+    }
+
+    // Under a sequence of its own it is applied: 3 + 3 + 4 reaches the fixture's game over at 10.
+    ProcessResult applied = first.processInput(actionRequest(sessionId, 4, 4));
+    assertThat(applied.getEffectsList()).anyMatch(e -> e.hasGameOver());
   }
 
   @Test

@@ -24,6 +24,7 @@ import io.turnbase.grpc.gamehost.v1.TerminateSessionRequest;
 import io.turnbase.grpc.gamehost.v1.TerminateSessionResponse;
 import io.turnbase.grpc.gamehost.v1.ViewerRole;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -164,7 +165,8 @@ public final class SessionDispatcher {
                   SessionRecord.Outcome.OK,
                   parsed.effectsRawJson(),
                   null,
-                  null));
+                  null,
+                  List.of()));
 
           return ProcessResult.newBuilder()
               .setSessionId(sessionId)
@@ -190,6 +192,12 @@ public final class SessionDispatcher {
                           new GameHostStatusException(
                               Status.NOT_FOUND.withDescription("no session record: " + sessionId)));
 
+          if (record.skippedSequences().contains(sequence)) {
+            throw new GameHostStatusException(
+                Status.OUT_OF_RANGE.withDescription(
+                    "sequence %d was never applied and a later one was: %s"
+                        .formatted(sequence, sessionId)));
+          }
           if (sequence <= record.lastAppliedSequence()) {
             return replay(sessionId, sequence, record, false);
           }
@@ -211,7 +219,8 @@ public final class SessionDispatcher {
                     SessionRecord.Outcome.OK,
                     parsed.effectsRawJson(),
                     null,
-                    null);
+                    null,
+                    record.skippedAfter(sequence));
             result.setStatus(ProcessStatus.PROCESS_STATUS_OK).addAllEffects(parsed.effects());
           } else {
             GameFailure failure = Objects.requireNonNull(parsed.failure());
@@ -224,7 +233,8 @@ public final class SessionDispatcher {
                     SessionRecord.Outcome.FAILED,
                     "[]",
                     failure.getKind().name(),
-                    failure.getMessage());
+                    failure.getMessage(),
+                    record.skippedAfter(sequence));
             result.setStatus(ProcessStatus.PROCESS_STATUS_FAILED).setFailure(failure);
           }
 

@@ -3,6 +3,7 @@ package io.turnbase.gamehost.dispatch;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.turnbase.gamehost.runtime.ContextKey;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -61,7 +62,8 @@ class SessionRecordStoreIT {
             SessionRecord.Outcome.OK,
             "[{\"type\":\"LOG\",\"text\":\"hi\"}]",
             null,
-            null);
+            null,
+            List.of());
 
     store.save(sessionId, record);
 
@@ -80,7 +82,8 @@ class SessionRecordStoreIT {
             SessionRecord.Outcome.FAILED,
             "[]",
             "HANDLER_EXCEPTION",
-            "boom");
+            "boom",
+            List.of(3L, 4L));
 
     store.save(sessionId, record);
 
@@ -100,7 +103,8 @@ class SessionRecordStoreIT {
             SessionRecord.Outcome.OK,
             "[]",
             null,
-            null));
+            null,
+            List.of()));
 
     store.delete(sessionId);
 

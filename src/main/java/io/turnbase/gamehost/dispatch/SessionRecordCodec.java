@@ -1,9 +1,12 @@
 package io.turnbase.gamehost.dispatch;
 
 import io.turnbase.gamehost.runtime.ContextKey;
+import java.util.ArrayList;
+import java.util.List;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /** JSON encode/decode for {@link SessionRecord}, the exact shape stored at {@code session:{id}}. */
@@ -31,6 +34,10 @@ final class SessionRecordCodec {
     if (failureMessage != null) {
       node.put("lastFailureMessage", failureMessage);
     }
+    if (!record.skippedSequences().isEmpty()) {
+      ArrayNode skipped = node.putArray("skippedSequences");
+      record.skippedSequences().forEach(skipped::add);
+    }
     return node.toString();
   }
 
@@ -40,6 +47,8 @@ final class SessionRecordCodec {
     ContextKey contextKey =
         new ContextKey(
             contextKeyNode.get("gameId").asString(), contextKeyNode.get("version").asString());
+    List<Long> skipped = new ArrayList<>();
+    node.path("skippedSequences").forEach(sequence -> skipped.add(sequence.asLong()));
     return new SessionRecord(
         contextKey,
         node.get("entryPointFqcn").asString(),
@@ -48,7 +57,8 @@ final class SessionRecordCodec {
         SessionRecord.Outcome.valueOf(node.get("lastOutcome").asString()),
         node.get("lastEffectsJson").asString(),
         node.hasNonNull("lastFailureKind") ? node.get("lastFailureKind").asString() : null,
-        node.hasNonNull("lastFailureMessage") ? node.get("lastFailureMessage").asString() : null);
+        node.hasNonNull("lastFailureMessage") ? node.get("lastFailureMessage").asString() : null,
+        skipped);
   }
 
   private static JsonNode readTree(String json) {
