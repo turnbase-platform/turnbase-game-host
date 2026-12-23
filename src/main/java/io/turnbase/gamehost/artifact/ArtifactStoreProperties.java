@@ -8,4 +8,4 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  */
 @ConfigurationProperties(prefix = "turnbase.artifact-store")
 public record ArtifactStoreProperties(
-    String endpoint, String bucket, String accessKey, String secretKey) {}
+    String endpoint, String bucket, String region, String accessKey, String secretKey) {}

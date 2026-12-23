@@ -29,6 +29,10 @@ EXPOSE 9090 8081
 
 # observability.md §4 — same reasoning as turnbase-platform's Dockerfile: only traces go
 # through this agent, metrics and logs are Prometheus-scrape and Promtail's jobs instead.
+# IMP-M22-12: application.yml's own default is `local`, for a developer's IDE, and `local` seeds users
+# with a known password. An image must never do that unless the deployment asks for it.
+ENV SPRING_PROFILES_ACTIVE=production
+
 ENV JAVA_TOOL_OPTIONS="-javaagent:/opt/opentelemetry-javaagent.jar" \
     OTEL_SERVICE_NAME=gamehost \
     OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4317 \

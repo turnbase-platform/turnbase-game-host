@@ -62,7 +62,7 @@ class S3ArtifactStoreIT {
           new S3ArtifactStore(
               client,
               new ArtifactStoreProperties(
-                  MINIO.getS3URL(), BUCKET, MINIO.getUserName(), MINIO.getPassword()));
+                  MINIO.getS3URL(), BUCKET, "us-east-1", MINIO.getUserName(), MINIO.getPassword()));
       Path destination = destinationDir.resolve("backend.jar");
 
       store.download("tic-tac-toe", "1.0.0", destination);
@@ -79,7 +79,11 @@ class S3ArtifactStoreIT {
           new S3ArtifactStore(
               client,
               new ArtifactStoreProperties(
-                  MINIO.getS3URL(), BUCKET + "-empty", MINIO.getUserName(), MINIO.getPassword()));
+                  MINIO.getS3URL(),
+                  BUCKET + "-empty",
+                  "us-east-1",
+                  MINIO.getUserName(),
+                  MINIO.getPassword()));
 
       assertThatThrownBy(
               () -> store.download("no-such-game", "1.0.0", destinationDir.resolve("backend.jar")))
