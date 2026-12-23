@@ -15,7 +15,8 @@ docker build -f sandbox/Dockerfile -t turnbase/game-sandbox:dev .
 ## The launcher's container
 
 `launcher.yml` is how it must be started, and the tests start it from that file. It has no network,
-no shell and four capabilities, and shares one Unix socket with the Game Host. `turnbase-platform`
+no shell and four capabilities, and shares two Unix sockets with the Game Host: `launcher.sock` gives a
+sandbox, `status.sock` says what the sandboxes use and how the last ones died. `turnbase-platform`
 holds copies of `launcher.yml`, `seccomp.json` and `apparmor`; after a change run `scripts/sync-sandbox-files.sh` in the umbrella
 repository.
 
@@ -46,7 +47,8 @@ calls for internet sockets are refused. They go away with the next gVisor releas
 gVisor enforces the filter inside the sandbox, on the game itself. It has two kinds of refusal:
 
 - **Killed**: nothing a game or the JVM does by accident. The launcher sees `SIGSYS` as the exit
-  status and logs `reason=forbidden-syscall`. A `clone` without `CLONE_THREAD` (flag 65536) is a new
+  status and logs `reason=forbidden-syscall call=…`. The call comes from gVisor's debug log, which
+  `LogTail` reads; its table of names must hold every call of this group. A `clone` without `CLONE_THREAD` (flag 65536) is a new
   process rather than a thread and is in this group.
 - **Refused with an error**: `socket` and `socketpair`, because the C library and the JDK probe for a
   user-lookup daemon and for IPv6 during ordinary start-up and file access. There is no network

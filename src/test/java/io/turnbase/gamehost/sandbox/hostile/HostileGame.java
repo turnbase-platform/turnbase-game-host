@@ -86,8 +86,26 @@ public final class HostileGame implements TurnBaseGame<HostileGame.State> {
                   .map(java.net.NetworkInterface::getName)
                   .toList();
       case "start-process" -> {
-        new ProcessBuilder(attack.argument()).start().waitFor();
+        String[] how = attack.argument().split(" ");
+        // The JVM starts a program with a different system call for each of these.
+        System.setProperty("jdk.lang.Process.launchMechanism", how[0]);
+        new ProcessBuilder(how[1]).start().waitFor();
         yield "REACHED started " + attack.argument();
+      }
+      case "flood-log" -> {
+        // gVisor logs files that are opened, so this is a way to write into its log.
+        String forged =
+            "/x\nD0101 00:00:00.000000       1 task_syscall.go:1] [   1:   1] "
+                + "Syscall 101: killed by seccomp (process)\n";
+        for (int i = 0; i < 5_000; i++) {
+          new File(forged + i).exists();
+          try {
+            new java.io.FileInputStream(forged + i).close();
+          } catch (java.io.IOException e) {
+            // As expected.
+          }
+        }
+        yield "REACHED";
       }
       case "secrets" ->
           "REACHED " + System.getenv() + " " + Files.readString(Path.of("/proc/self/environ"));

@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.google.protobuf.ByteString;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.turnbase.gamehost.bridge.fixture.CountState;
 import io.turnbase.gamehost.bridge.fixture.CountingGame;
 import io.turnbase.gamehost.runtime.CallLimits;
@@ -70,6 +72,8 @@ class SandboxedGamesIT {
   private static final GenericContainer<?> REDIS =
       new GenericContainer<>(DockerImageName.parse("redis:7-alpine")).withExposedPorts(6379);
 
+  private static final SimpleMeterRegistry METERS = new SimpleMeterRegistry();
+
   @TempDir private static Path jars;
   private static SandboxStack stack;
   private static SandboxGameRuntime runtime;
@@ -84,7 +88,7 @@ class SandboxedGamesIT {
     Files.write(jars.resolve("counting.jar"), TestJars.of(CountingGame.class, CountState.class));
     Files.write(jars.resolve("hostile.jar"), TestJars.of(HostileGame.class));
     stack = new SandboxStack(2);
-    runtime = stack.newRuntime(LIMITS);
+    runtime = stack.newRuntime(LIMITS, METERS);
     dispatcher = newDispatcher(runtime, (gameId, version) -> jars.resolve(gameId + ".jar"));
   }
 
@@ -157,9 +161,14 @@ class SandboxedGamesIT {
 
   /** The launcher learns of it from gVisor, not from the game. */
   @ParameterizedTest
-  @CsvSource({"/bin/sh", "/jre/bin/java"})
-  void startingAProcessKillsTheSandboxAndIsReported(String program) {
+  @CsvSource({
+    "POSIX_SPAWN /bin/sh, clone",
+    "POSIX_SPAWN /jre/bin/java, clone",
+    "VFORK /jre/bin/java, vfork"
+  })
+  void startingAProcessKillsTheSandboxAndIsReported(String program, String call) {
     long before = stack.endings("forbidden-syscall");
+    double counted = deaths("forbidden-syscall", call);
 
     ProcessResult result = attack(1, "start-process", program);
 
@@ -168,6 +177,53 @@ class SandboxedGamesIT {
     Awaitility.await()
         .atMost(Duration.ofSeconds(5))
         .untilAsserted(() -> assertThat(stack.endings("forbidden-syscall")).isEqualTo(before + 1));
+    SandboxStack.watch(runtime);
+    assertThat(deaths("forbidden-syscall", call)).isEqualTo(counted + 1);
+  }
+
+  /** The log that names the call is of a fixed size; what a game adds to it pushes itself out. */
+  @Test
+  void aGameThatFloodsTheLogFirstIsStillNamed() {
+    double counted = deaths("forbidden-syscall", "clone");
+    attack(1, "flood-log", "");
+
+    assertThat(attack(2, "start-process", "POSIX_SPAWN /bin/sh").getFailure().getKind())
+        .isEqualTo(GameFailureKind.GAME_FAILURE_KIND_CONTEXT_CRASH);
+
+    SandboxStack.watch(runtime);
+    assertThat(deaths("forbidden-syscall", "clone")).isEqualTo(counted + 1);
+  }
+
+  @Test
+  void aFullHeapIsReportedForTheGame() {
+    double counted = deaths("heap-full", "-");
+    attack(1, "heap", "");
+
+    SandboxStack.watch(runtime);
+    assertThat(deaths("heap-full", "-")).isEqualTo(counted + 1);
+  }
+
+  /** Measured by the launcher from the sandbox's cgroup. */
+  @Test
+  void whatASandboxUsesIsKnownPerGame() {
+    SandboxStack.watch(runtime);
+
+    assertThat(METERS.get("turnbase.sandbox.watched").gauge().value()).isEqualTo(1);
+    for (String game : List.of("counting", "hostile")) {
+      assertThat(METERS.get("turnbase.sandbox.memory").tag("gameId", game).gauge().value())
+          .isBetween(10e6, 400e6);
+      assertThat(METERS.get("turnbase.sandbox.cpu").tag("gameId", game).functionCounter().count())
+          .isPositive();
+    }
+  }
+
+  private static double deaths(String reason, String call) {
+    Counter counter =
+        METERS
+            .find("turnbase.sandbox.died")
+            .tags("gameId", "hostile", "reason", reason, "call", call)
+            .counter();
+    return counter == null ? 0 : counter.count();
   }
 
   @Test

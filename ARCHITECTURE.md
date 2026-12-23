@@ -12,7 +12,7 @@ in `docs/specs/game-host/` and `docs/specs/internal-grpc/`; checked by
 | `io.turnbase.gamehost.grpc` | gRPC server lifecycle and the `GameHostServiceImpl` entry points; correlation-ID interceptor |
 | `io.turnbase.gamehost.dispatch` | `SessionDispatcher`: create, process, resync, terminate; session records; envelope encoding |
 | `io.turnbase.gamehost.runtime` | `GameRuntime` and `GameBridge`: what the dispatcher needs from whatever executes games, and the failures it may report |
-| `io.turnbase.gamehost.sandbox` | The sandbox runtime, host side: `SandboxGameRuntime` keeps one `GameSandbox` per room and treats every byte from it as hostile |
+| `io.turnbase.gamehost.sandbox` | The sandbox runtime, host side: `SandboxGameRuntime` keeps one `GameSandbox` per room and treats every byte from it as hostile; `SandboxMonitor` turns what the launcher sees into metrics |
 | `io.turnbase.gamehost.launcher` | `SandboxLauncher`, the main class of a separate container: starts, pools and stops gVisor sandboxes; no dependency on the rest |
 | `io.turnbase.gamehost.wire` | `SandboxWire`: the frames between the Game Host and a sandbox; shaded into both sides |
 | `io.turnbase.gamehost.bridge` | Runs beside the game's classes, inside a sandbox: `GameEntrypoint`, the context objects handed to game code, JSON conversion; `SandboxMain` is the sandbox's process |

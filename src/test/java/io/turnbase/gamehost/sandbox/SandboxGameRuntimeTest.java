@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.turnbase.gamehost.launcher.LauncherStatus;
 import io.turnbase.gamehost.runtime.CallLimits;
 import io.turnbase.gamehost.runtime.CodeLoadFailedException;
 import io.turnbase.gamehost.runtime.ContextKey;
@@ -28,6 +29,7 @@ import java.nio.channels.SocketChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -55,6 +57,8 @@ class SandboxGameRuntimeTest {
   private final AtomicInteger closedByHost = new AtomicInteger();
   private final AtomicLong nanos = new AtomicLong();
   private volatile Guest guest = SandboxGameRuntimeTest::echo;
+  private volatile LauncherStatus status = new LauncherStatus(List.of(), List.of());
+  private volatile String sandboxId = "s00000000-0000-0000-0000-000000000001";
   private CallLimits limits = new CallLimits(Duration.ofMillis(300), Duration.ofMillis(100), 8);
   private Path jar;
   private Path socket;
@@ -86,6 +90,7 @@ class SandboxGameRuntimeTest {
   private SandboxGameRuntime newRuntime() {
     return new SandboxGameRuntime(
         SandboxConnector.unixSocket(socket),
+        () -> status,
         Duration.ofSeconds(5),
         limits,
         IDLE,
@@ -312,6 +317,34 @@ class SandboxGameRuntimeTest {
     assertThat(connections).hasValue(0);
   }
 
+  /** Whatever comes instead of an id did not come from the launcher. */
+  @Test
+  void aSandboxWithoutAnIdIsNotUsed() {
+    sandboxId = "x".repeat(LauncherStatus.idLength());
+
+    assertThatExceptionOfType(GameRuntimeUnavailableException.class)
+        .isThrownBy(() -> runtime.bridge("r", KEY, jar));
+    assertThat(runtime.holds("r")).isFalse();
+  }
+
+  @Test
+  void aDeathTheLauncherReportsIsCountedForTheGame() {
+    runtime.bridge("r", KEY, jar);
+    status =
+        new LauncherStatus(
+            List.of(), List.of(new LauncherStatus.Died(sandboxId, "forbidden-syscall", "execve")));
+
+    runtime.watch();
+
+    assertThat(
+            meters
+                .get("turnbase.sandbox.died")
+                .tags("gameId", "game", "gameVersion", "1.0.0", "call", "execve")
+                .counter()
+                .count())
+        .isEqualTo(1);
+  }
+
   @Test
   void stoppingTheHostDestroysEverySandbox() {
     runtime.bridge("a", KEY, jar);
@@ -347,6 +380,7 @@ class SandboxGameRuntimeTest {
     try (pipe) {
       DataInputStream in = new DataInputStream(Channels.newInputStream(pipe));
       DataOutputStream out = new DataOutputStream(Channels.newOutputStream(pipe));
+      out.writeBytes(sandboxId);
       while (true) {
         Request request = SandboxWire.readRequest(in);
         guest.handle(request, out, pipe);

@@ -1,5 +1,6 @@
 package io.turnbase.gamehost.sandbox;
 
+import io.turnbase.gamehost.launcher.LauncherStatus;
 import io.turnbase.gamehost.runtime.CallLimits;
 import io.turnbase.gamehost.runtime.CodeLoadFailedException;
 import io.turnbase.gamehost.runtime.GameBridge;
@@ -23,7 +24,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The trusted end of one sandbox's pipe. Any call that does not produce one well-formed reply in
@@ -49,15 +51,16 @@ final class GameSandbox implements GameBridge, AutoCloseable {
   private final DataOutputStream out;
   private final ScheduledExecutorService timer;
   private final CallLimits limits;
-  private final Consumer<Closed> onClose;
+  private final BiConsumer<GameSandbox, Closed> onClose;
   private final AtomicReference<Closed> closed = new AtomicReference<>();
   private int nextId = 1;
+  private volatile @Nullable String id;
 
   GameSandbox(
       ByteChannel channel,
       ScheduledExecutorService timer,
       CallLimits limits,
-      Consumer<Closed> onClose) {
+      BiConsumer<GameSandbox, Closed> onClose) {
     this.channel = channel;
     this.in = new DataInputStream(new BufferedInputStream(Channels.newInputStream(channel)));
     this.out = new DataOutputStream(new BufferedOutputStream(Channels.newOutputStream(channel)));
@@ -68,10 +71,25 @@ final class GameSandbox implements GameBridge, AutoCloseable {
 
   /** Hands the sandbox its game. No game code runs yet, so a failure here is not the game's. */
   void load(byte[] jar, Duration timeout) {
+    id = within(timeout, this::readId);
     Reply reply = exchange(timeout, Op.LOAD, jar);
     if (reply.status() != SandboxWire.Status.OK) {
       throw new CodeLoadFailedException(reply.text());
     }
+  }
+
+  /** The launcher writes it before it lets the sandbox say anything, so it is not the game's. */
+  private String readId() throws IOException {
+    String text = new String(in.readNBytes(LauncherStatus.idLength()), StandardCharsets.US_ASCII);
+    if (!LauncherStatus.isId(text)) {
+      throw new IOException("the launcher gave no sandbox");
+    }
+    return text;
+  }
+
+  /** The launcher's name for this sandbox, null before it is known. */
+  @Nullable String id() {
+    return id;
   }
 
   @Override
@@ -153,12 +171,24 @@ final class GameSandbox implements GameBridge, AutoCloseable {
   }
 
   private synchronized Reply exchange(Duration timeout, Op op, byte[]... arguments) {
-    int id = nextId++;
+    int request = nextId++;
+    return within(
+        timeout,
+        () -> {
+          SandboxWire.writeRequest(out, request, op, arguments);
+          return SandboxWire.readReply(in, request, SandboxWire.MAX_REPLY_BYTES);
+        });
+  }
+
+  private interface PipeUse<T> {
+    T run() throws IOException;
+  }
+
+  private <T> T within(Duration timeout, PipeUse<T> use) {
     ScheduledFuture<?> deadline =
         timer.schedule(() -> close(Closed.TIMEOUT), timeout.toNanos(), TimeUnit.NANOSECONDS);
     try {
-      SandboxWire.writeRequest(out, id, op, arguments);
-      return SandboxWire.readReply(in, id, SandboxWire.MAX_REPLY_BYTES);
+      return use.run();
     } catch (MalformedReplyException e) {
       close(Closed.MALFORMED_REPLY);
       throw failure(e);
@@ -204,6 +234,6 @@ final class GameSandbox implements GameBridge, AutoCloseable {
     } catch (IOException e) {
       // The pipe is gone either way, and with it the sandbox.
     }
-    onClose.accept(reason);
+    onClose.accept(this, reason);
   }
 }

@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -47,6 +48,7 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
   private final CallLimits limits;
   private final Duration idleEviction;
   private final MeterRegistry meters;
+  private final SandboxMonitor monitor;
   private final LongSupplier nanoTime;
   private final ScheduledExecutorService timer;
   private final Map<String, Entry> sandboxes = new ConcurrentHashMap<>();
@@ -56,6 +58,7 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
 
   SandboxGameRuntime(
       SandboxConnector connector,
+      SandboxMonitor.StatusSource launcherStatus,
       Duration startTimeout,
       CallLimits limits,
       Duration idleEviction,
@@ -66,6 +69,7 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
     this.limits = limits;
     this.idleEviction = idleEviction;
     this.meters = meters;
+    this.monitor = new SandboxMonitor(launcherStatus, meters);
     this.nanoTime = nanoTime;
     ScheduledThreadPoolExecutor executor =
         new ScheduledThreadPoolExecutor(
@@ -109,12 +113,19 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
       try {
         sandbox =
             new GameSandbox(
-                connector.open(), timer, limits, reason -> closed(sessionId, key, reason));
+                connector.open(),
+                timer,
+                limits,
+                (closed, reason) -> closed(closed, sessionId, key, reason));
       } catch (IOException e) {
         throw new GameRuntimeUnavailableException("the sandbox launcher is not reachable", e);
       }
       try {
         sandbox.load(jar, startTimeout);
+        monitor.joined(Objects.requireNonNull(sandbox.id()), sessionId, key);
+        if (!sandbox.isOpen()) {
+          monitor.closed(sandbox.id());
+        }
         sample.stop(meters.timer("turnbase.sandbox.start"));
         return sandbox;
       } catch (GameCallFailedException e) {
@@ -140,13 +151,15 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
     }
   }
 
-  private void closed(String sessionId, ContextKey key, Closed reason) {
+  private void closed(GameSandbox sandbox, String sessionId, ContextKey key, Closed reason) {
     closedCounter(reason).increment();
+    monitor.closed(sandbox.id());
     switch (reason) {
       case TIMEOUT, SLOW_LIMIT, CRASHED, MALFORMED_REPLY ->
           log.warn(
-              "Sandbox destroyed {} {} {} {}",
+              "Sandbox destroyed {} {} {} {} {}",
               kv("reason", reason),
+              kv("sandboxId", sandbox.id()),
               kv("sessionId", sessionId),
               kv("gameId", key.gameId()),
               kv("gameVersion", key.version()));
@@ -178,6 +191,11 @@ public final class SandboxGameRuntime implements GameRuntime, AutoCloseable {
   @Override
   public void abort(String sessionId) {
     drop(sandboxes.get(sessionId), Closed.ROOM_ENDED);
+  }
+
+  /** Asks the launcher how the sandboxes are doing. */
+  void watch() {
+    monitor.look();
   }
 
   /** Closes the sandboxes of rooms without input for {@code idleEviction}. */

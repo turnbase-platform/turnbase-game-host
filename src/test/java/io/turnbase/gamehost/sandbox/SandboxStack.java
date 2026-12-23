@@ -2,6 +2,7 @@ package io.turnbase.gamehost.sandbox;
 
 import com.github.dockerjava.api.model.Bind;
 import com.github.dockerjava.api.model.Capability;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.turnbase.gamehost.runtime.CallLimits;
 import java.io.IOException;
@@ -24,6 +25,7 @@ import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.Container;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.utility.DockerImageName;
 import org.yaml.snakeyaml.Yaml;
 
@@ -40,6 +42,7 @@ public final class SandboxStack implements AutoCloseable {
   private final String volume = "sandbox-it-" + UUID.randomUUID();
   private final GenericContainer<?> launcher;
   private final GenericContainer<?> relay;
+  private final GenericContainer<?> statusRelay;
 
   public SandboxStack(int poolSize) {
     this(poolSize, 50);
@@ -53,18 +56,27 @@ public final class SandboxStack implements AutoCloseable {
             .withEnv("SANDBOX_POOL_SIZE", String.valueOf(poolSize))
             .withEnv("SANDBOX_MAX", String.valueOf(maxRooms))
             .waitingFor(Wait.forLogMessage(".*sandbox-launcher ready.*", 1));
-    relay =
-        new GenericContainer<>(DockerImageName.parse("alpine/socat:1.8.0.3"))
-            .withExposedPorts(RELAY_PORT)
-            .withCreateContainerCmdModifier(
-                command ->
-                    java.util.Objects.requireNonNull(command.getHostConfig())
-                        .withBinds(Bind.parse(volume + ":/socket")))
-            .withCommand(
-                "TCP-LISTEN:" + RELAY_PORT + ",fork,reuseaddr",
-                "UNIX-CONNECT:/socket/launcher.sock");
+    relay = relay(volume, "launcher.sock");
+    statusRelay = relay(volume, "status.sock");
     launcher.start();
-    relay.start();
+    Startables.deepStart(relay, statusRelay).join();
+  }
+
+  @SuppressWarnings("resource") // closed in close()
+  private static GenericContainer<?> relay(String volume, String socket) {
+    return new GenericContainer<>(DockerImageName.parse("alpine/socat:1.8.0.3"))
+        .withExposedPorts(RELAY_PORT)
+        .withCreateContainerCmdModifier(
+            command ->
+                java.util.Objects.requireNonNull(command.getHostConfig())
+                    .withBinds(Bind.parse(volume + ":/socket")))
+        .withCommand(
+            "TCP-LISTEN:" + RELAY_PORT + ",fork,reuseaddr", "UNIX-CONNECT:/socket/" + socket);
+  }
+
+  private static SandboxConnector through(GenericContainer<?> relay) {
+    return () ->
+        SocketChannel.open(new InetSocketAddress(relay.getHost(), relay.getMappedPort(RELAY_PORT)));
   }
 
   /** A container with exactly the privileges the deployment gives the launcher. */
@@ -153,14 +165,17 @@ public final class SandboxStack implements AutoCloseable {
   }
 
   public SandboxGameRuntime newRuntime(CallLimits limits) {
+    return newRuntime(limits, new SimpleMeterRegistry());
+  }
+
+  public SandboxGameRuntime newRuntime(CallLimits limits, MeterRegistry meters) {
     return new SandboxGameRuntime(
-        () ->
-            SocketChannel.open(
-                new InetSocketAddress(relay.getHost(), relay.getMappedPort(RELAY_PORT))),
+        through(relay),
+        SandboxConnector.statusOf(through(statusRelay), Duration.ofSeconds(2)),
         Duration.ofSeconds(10),
         limits,
         Duration.ofMinutes(5),
-        new SimpleMeterRegistry(),
+        meters,
         System::nanoTime);
   }
 
@@ -188,14 +203,24 @@ public final class SandboxStack implements AutoCloseable {
     }
   }
 
+  /** What the host's schedule does every few seconds. */
+  public static void watch(SandboxGameRuntime runtime) {
+    runtime.watch();
+  }
+
   /** How many sandboxes the launcher has seen end for {@code reason}. */
   public long endings(String reason) {
-    return launcher.getLogs().lines().filter(line -> line.endsWith("reason=" + reason)).count();
+    return launcher
+        .getLogs()
+        .lines()
+        .filter(line -> (line + " ").contains(" reason=" + reason + " "))
+        .count();
   }
 
   @Override
   public void close() {
     relay.close();
+    statusRelay.close();
     launcher.close();
     DockerClientFactory.lazyClient().removeVolumeCmd(volume).exec();
   }
