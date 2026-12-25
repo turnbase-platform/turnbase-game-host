@@ -29,7 +29,6 @@ class GameHostPropertiesTest {
               assertThat(properties.grpc().maxMessageSize()).isEqualTo(DataSize.ofMegabytes(32));
               assertThat(properties.handlerTimeout()).isEqualTo(Duration.ofSeconds(5));
               assertThat(properties.contextIdleEviction()).isEqualTo(Duration.ofMinutes(5));
-              assertThat(properties.redisUnavailableWindow()).isEqualTo(Duration.ofSeconds(60));
               assertThat(properties.retryLimit()).isEqualTo(3);
               assertThat(properties.orchestrationAddress()).isEqualTo("platform:8080");
               assertThat(properties.advertisedAddress()).isNull();

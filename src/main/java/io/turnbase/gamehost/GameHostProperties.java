@@ -17,7 +17,6 @@ import org.springframework.util.unit.DataSize;
 public record GameHostProperties(
     Duration handlerTimeout,
     Duration contextIdleEviction,
-    Duration redisUnavailableWindow,
     int retryLimit,
     Grpc grpc,
     String orchestrationAddress,
