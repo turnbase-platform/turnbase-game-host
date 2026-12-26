@@ -9,9 +9,9 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 
 /**
- * Same shape as turnbase-platform's {@code ArtifactStoreConfig}: one v2 S3 client for both MinIO
- * (local, Testcontainers) and AWS S3 (production) via endpoint override. {@code forcePathStyle} is
- * required for MinIO, which does not support virtual-hosted-style addressing by default.
+ * Same shape as turnbase-platform's {@code ArtifactStoreConfig}: one v2 S3 client for any
+ * S3-compatible store (SeaweedFS by default, ADR-0028) by endpoint override. {@code forcePathStyle}
+ * because a store at one plain address has no host name per bucket.
  */
 @Configuration
 class ArtifactStoreConfig {

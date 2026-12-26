@@ -8,8 +8,9 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 
 /**
- * The S3-compatible half of FR-LOAD-002 — MinIO locally, S3 in production, via {@link S3Client}'s
- * endpoint override ({@link ArtifactStoreConfig}). Read-only: this service only fetches (§7.1).
+ * The S3-compatible half of FR-LOAD-002: SeaweedFS by default (ADR-0028), any other store by {@link
+ * S3Client}'s endpoint override ({@link ArtifactStoreConfig}). Read-only: this service only fetches
+ * (§7.1).
  */
 @Component
 final class S3ArtifactStore implements ArtifactStore {

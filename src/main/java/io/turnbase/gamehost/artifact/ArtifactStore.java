@@ -4,7 +4,7 @@ import java.nio.file.Path;
 
 /**
  * The Artifact Store abstraction (FR-LOAD-002): local filesystem in development, S3-compatible
- * (MinIO, S3) in every other environment, both reached behind this one interface.
+ * (SeaweedFS by default) in every other environment, both reached behind this one interface.
  */
 public interface ArtifactStore {
 
